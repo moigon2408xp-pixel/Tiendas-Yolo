@@ -13,9 +13,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
   
-  <link rel="icon" type="image/png" href="favicon.png">
-  <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="favicon.png?v=15">
+  <link rel="apple-touch-icon" href="icon-192.png?v=15">
+  <link rel="manifest" href="manifest.webmanifest?v=15">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,7 +23,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261212_v14">
+  <link rel="stylesheet" href="styles.css?v=20261213_v15">
 </head>
 <body class="theme-light">
 
@@ -222,16 +222,22 @@
         </p>
       </div>
 
-      <!-- BANNER KIT EMPRENDEDORA -->
+      <!-- BANNER SOBRE NOSOTROS -->
       <div class="insu-banner-entrepreneur">
         <div class="insu-entrepreneur-content">
-          <span class="insu-entrepreneur-tag">✨ Oportunidad para Emprendedoras</span>
-          <h3 class="insu-entrepreneur-title">Empieza hoy tu salón desde casa con tu Kit a la medida</h3>
-          <p class="insu-entrepreneur-desc">
-            Te asesoramos paso a paso con los insumos esenciales: lámparas UV/LED, preparadores M&Y, bases rubber, pinceles liner y top coat de larga duración con precios de distribuidor.
+          <span class="insu-entrepreneur-tag">✨ Sobre Nosotros · Maracaibo</span>
+          <h3 class="insu-entrepreneur-title">Conoce Tiendas Yolo®</h3>
+          <p class="insu-entrepreneur-desc" data-editable="true" id="txt-about-story-1">
+            Somos tu tienda online especializada en insumos de manicura, belleza y cuidado personal. Actualmente operamos desde nuestro espacio privado de despacho ubicado en la Av C2 en Maracaibo, lo que nos permite mantener precios competitivos y brindarte una atención 100 % personalizada antes y después de tu compra. Contamos con delivery local en Maracaibo (o retiro coordinado en zona) y envíos nacionales.
+          </p>
+          <p class="insu-entrepreneur-desc" data-editable="true" id="txt-about-story-2" style="margin-bottom:10px;">
+            Creemos en el crecimiento paso a paso y estamos construyendo el camino hacia nuestra próxima tienda física.
+          </p>
+          <p class="insu-entrepreneur-desc" data-editable="true" id="txt-about-story-3" style="font-weight:800; margin-bottom:20px;">
+            ¡Gracias por ser parte de esta comunidad!
           </p>
           <div class="insu-entrepreneur-actions">
-            <a href="https://wa.me/584146553430?text=Hola%20Tiendas%20Yolo%2C%20deseo%20asesor%C3%ADa%20para%20armar%20mi%20Kit%20Emprendedora" target="_blank" rel="noopener noreferrer" class="btn-insu-gold">
+            <a href="https://wa.me/584146553430?text=Hola%20Tiendas%20Yolo%2C%20deseo%20asesor%C3%ADa%20sobre%20sus%20insumos" target="_blank" rel="noopener noreferrer" class="btn-insu-gold">
               💬 Asesoría por WhatsApp
             </a>
             <button type="button" class="btn-insu-glass" onclick="window.YoloApp.generateFormalQuote()">
@@ -260,14 +266,6 @@
         </div>
 
         <div class="insu-feature-card">
-          <div class="insu-feature-icon">💎</div>
-          <div class="insu-feature-content">
-            <h4>Calidad 100% Garantizada</h4>
-            <p>Insumos seleccionados y testeados para garantizar máxima adherencia, duración de 21+ días y acabados de salón profesional.</p>
-          </div>
-        </div>
-
-        <div class="insu-feature-card">
           <div class="insu-feature-icon">⭐</div>
           <div class="insu-feature-content">
             <h4>Club Manicurista</h4>
@@ -276,17 +274,12 @@
         </div>
       </div>
 
-      <!-- MANIFIESTO Y FILOSOFÍA DE LA MARCA (YOLO: YOU ONLY LIVE ONCE) -->
+      <!-- MANIFIESTO Y FILOSOFÍA DE LA MARCA -->
       <div class="insu-philosophy-card">
-        <div class="insu-philosophy-badge">💎 NUESTRA FILOSOFÍA & ESENCIA</div>
-        <h3 class="insu-philosophy-title">YOLO · You Only Live Once</h3>
-        <p class="insu-philosophy-text" data-editable="true" id="txt-philosophy-body">
-          “YOLO del acrónimo <em>You Only Live Once</em> (solo se vive una vez) no es una simple frase de marketing, sino un alma juvenil, apasionada y moderna convertida en la filosofía que nos inspira y guía nuestro sueño. Porque mereces consentirte y que tus manos reflejen la belleza, elegancia y seguridad que llevas dentro.”
+        <h3 class="insu-philosophy-title">Nuestra Filosofía y Esencia</h3>
+        <p class="insu-philosophy-text" data-editable="true" id="txt-philosophy-body" style="margin-bottom:0;">
+          “Muchas veces nos preguntan qué significa YOLO. Son las siglas de ‘You Only Live Once’, que quiere decir ‘Solo se vive una vez’. En 2016, cuando este proyecto apenas era una ilusión, nació esa palabra con mucho cariño y se quedó con nosotros para siempre. Hoy, ver hasta dónde hemos llegado nos recuerda que la vida es una sola y que cada instante merece vivirse bonito.”
         </p>
-        <div class="insu-philosophy-footer">
-          <span class="insu-philosophy-brand">✨ Tiendas Yolo® — Pasión por las Manicuristas</span>
-          <span class="insu-philosophy-city">📍 Maracaibo, Zulia — Venezuela</span>
-        </div>
       </div>
 
       <!-- BANNER DE CIERRE WHATSAPP -->
@@ -340,7 +333,6 @@
         <div>
           <h4 class="footer-title">Tiendas Yolo®</h4>
           <p class="footer-desc">Insumos para uñas, belleza y cuidado personal en Maracaibo, Zulia.</p>
-          <p class="footer-desc"><em>“Yo lo compro, Yo lo merezco”</em></p>
         </div>
       </div>
 
@@ -788,7 +780,6 @@
 
         <div class="ticket-footer-strip">
           <p class="ticket-barcode">||||| ||||||| |||| |||||| |||||||</p>
-          <p class="ticket-footer-msg"><em>“Yo lo compro, Yo lo merezco”</em></p>
           <p class="ticket-footer-thanks">¡Gracias por preferir a Tiendas Yolo®!</p>
         </div>
       </div>
@@ -870,7 +861,7 @@
 
         <div class="quote-terms-box">
           <p><strong>Condiciones Comerciales:</strong> Precios calculados a la tasa del día. El apartado de mercancía se confirma al verificar el comprobante de pago móvil o divisa. Delivery en Maracaibo calculado según la dirección de entrega.</p>
-          <p class="quote-signature-note"><em>“Yo lo compro, Yo lo merezco” — Gracias por preferir a Tiendas Yolo®.</em></p>
+          <p class="quote-signature-note"><em>Gracias por preferir a Tiendas Yolo®.</em></p>
         </div>
 
         <div class="quote-bottom-actions no-print">
@@ -1310,6 +1301,6 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261212_v14"></script>
+  <script src="app.js?v=20261213_v15"></script>
 </body>
 </html>
