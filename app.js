@@ -15,12 +15,86 @@
   const EDITS_STORAGE_KEY = 'TY_LANDING_EDITS_V1';
   const ADMIN_PIN_DEFAULT = '2026';
 
-  // Resuelve rutas de imagen para soportar raíz o subcarpeta assets/
+  // Resuelve rutas de imagen para soportar raíz, subcarpeta assets/ y URLs de Google Drive
   function resolveImgPath(filename) {
-    if (!filename) return 'logo-yolo.png?v=16';
+    if (!filename) return 'logo-yolo.png?v=17';
     if (filename.startsWith('http') || filename.startsWith('data:')) return filename;
     const clean = filename.replace(/^assets\//, '');
-    return clean === 'logo-yolo.png' ? 'logo-yolo.png?v=16' : clean;
+    return (clean === 'logo-yolo.png' || clean === 'logo-yolo.jpeg') ? 'logo-yolo.png?v=17' : clean;
+  }
+
+  // Cliente Cloud API (Google Sheets + Google Drive via Apps Script)
+  function getCloudApiUrl() {
+    const u = (state && state.config && state.config.sheetsApiUrl) || DEFAULT_SHEETS_URL;
+    return (u && u.includes('script.google.com')) ? u : DEFAULT_SHEETS_URL;
+  }
+
+  async function callCloudApi(action, data = {}, method = 'POST') {
+    const apiUrl = getCloudApiUrl();
+    if (!apiUrl) return { success: false, offline: true, error: 'Sin URL de nube' };
+    try {
+      let res;
+      if (method === 'GET') {
+        const sep = apiUrl.includes('?') ? '&' : '?';
+        res = await fetch(`${apiUrl}${sep}action=${encodeURIComponent(action)}&_ts=${Date.now()}`);
+      } else {
+        res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action, data })
+        });
+      }
+      const json = await res.json();
+      return json || { success: false, error: 'Respuesta vacía' };
+    } catch (err) {
+      console.warn(`[Cloud ${action}] error:`, err);
+      return { success: false, offline: true, error: String(err && err.message || err) };
+    }
+  }
+
+  async function uploadPhotoToCloud(dataUrl, fileName = 'producto.jpg', subfolder = 'productos', oldUrl = '', productId = '') {
+    showToast('☁️ Subiendo foto a Google Drive...', 'info');
+    const res = await callCloudApi('upload_photo', {
+      base64: dataUrl,
+      fileName: fileName,
+      subfolder: subfolder,
+      oldUrl: oldUrl || '',
+      productId: productId || ''
+    }, 'POST');
+    if (res && res.success && res.data && res.data.url) {
+      return { ok: true, url: res.data.url, fileId: res.data.fileId || '' };
+    }
+    return { ok: false, url: dataUrl, error: (res && res.error) || 'No se pudo subir a Drive' };
+  }
+
+  async function syncCatalogFromCloud() {
+    const res = await callCloudApi('get_catalog', {}, 'GET');
+    if (!res || !res.success || !res.data || Number(res.data.storageVersion || 0) < 2) {
+      return false;
+    }
+    const cloudData = res.data;
+    if (Array.isArray(cloudData.inventario) && cloudData.inventario.length > 0) {
+      state.products = cloudData.inventario;
+      saveData();
+      renderCategories();
+      renderProducts();
+    }
+    if (cloudData.landingEdits && typeof cloudData.landingEdits === 'object' && Object.keys(cloudData.landingEdits).length > 0) {
+      try {
+        localStorage.setItem(EDITS_STORAGE_KEY, JSON.stringify(cloudData.landingEdits));
+        for (const id in cloudData.landingEdits) {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = cloudData.landingEdits[id];
+        }
+      } catch (e) {}
+    }
+    if (cloudData.config && typeof cloudData.config === 'object') {
+      if (cloudData.config.cashDiscountPercent !== undefined && !isNaN(Number(cloudData.config.cashDiscountPercent))) {
+        state.config.cashDiscountPercent = Number(cloudData.config.cashDiscountPercent);
+      }
+      saveData();
+    }
+    return true;
   }
 
   // CATÁLOGO SEMILLA INICIAL
@@ -585,16 +659,18 @@
         saveData();
       }
 
-      // Asegurar que Spider Gel tenga sus fotos y tonos cargados en la sesión actual
+      // Asegurar fotos por defecto de Spider Gel solo si aún no tiene foto personalizada en la nube
       const spiderProd = state.products.find(p => p.id === 'TY-PROD-018' || (p.nombre && p.nombre.toLowerCase().includes('spider gel')));
-      if (spiderProd) {
+      if (spiderProd && (!spiderProd.imagenURL || spiderProd.imagenURL === 'logo-yolo.png')) {
         spiderProd.imagenURL = "spider-gel-negro.jpg";
-        spiderProd.colores = [
-          { nombre: "Negro Intenso", hex: "#111827", imagenURL: "spider-gel-negro.jpg" },
-          { nombre: "Blanco Puro", hex: "#ffffff", imagenURL: "spider-gel-blanco.jpg" },
-          { nombre: "Oro Metálico", hex: "#ca8a04", imagenURL: "spider-gel-oro.jpg" },
-          { nombre: "Plata Brillo", hex: "#9ca3af", imagenURL: "spider-gel-plata.jpg" }
-        ];
+        if (!spiderProd.colores || spiderProd.colores.length === 0) {
+          spiderProd.colores = [
+            { nombre: "Negro Intenso", hex: "#111827", imagenURL: "spider-gel-negro.jpg" },
+            { nombre: "Blanco Puro", hex: "#ffffff", imagenURL: "spider-gel-blanco.jpg" },
+            { nombre: "Oro Metálico", hex: "#ca8a04", imagenURL: "spider-gel-oro.jpg" },
+            { nombre: "Plata Brillo", hex: "#9ca3af", imagenURL: "spider-gel-plata.jpg" }
+          ];
+        }
       }
     } catch (e) {
       console.error("Error al cargar datos:", e);
@@ -613,6 +689,7 @@
     updateClientStatusBadge();
     loadEditsFromStorage();
     fetchLiveBcvRate();
+    syncCatalogFromCloud();
   }
 
   function saveData() {
@@ -2368,7 +2445,7 @@
     }
   }
 
-  function saveEditsToStorage() {
+  async function saveEditsToStorage() {
     const edits = {};
     document.querySelectorAll('[data-editable="true"]').forEach(el => {
       if (el.id && !el.closest('.product-card')) {
@@ -2376,26 +2453,32 @@
       }
     });
 
+    const editedProducts = [];
     // Guardar cambios directos de productos editados en vivo en tarjetas
     document.querySelectorAll('.product-card').forEach(card => {
       const prodId = card.dataset.productId;
       const prod = state.products.find(p => p.id === prodId);
       if (prod) {
+        let changed = false;
         const titleEl = card.querySelector('.product-title');
         const descEl = card.querySelector('.product-desc');
         const priceEl = card.querySelector('.price-usd');
-        if (titleEl && titleEl.textContent.trim()) {
+        if (titleEl && titleEl.textContent.trim() && titleEl.textContent.trim() !== prod.nombre) {
           prod.nombre = titleEl.textContent.trim();
+          changed = true;
         }
-        if (descEl) {
+        if (descEl && descEl.textContent.trim() !== (prod.descripcion || '')) {
           prod.descripcion = descEl.textContent.trim();
+          changed = true;
         }
         if (priceEl) {
           const parsed = parseFloat(priceEl.textContent.replace(/[^0-9.]/g, ''));
-          if (!isNaN(parsed) && parsed > 0) {
+          if (!isNaN(parsed) && parsed > 0 && parsed !== Number(prod.precioUSD)) {
             prod.precioUSD = parsed;
+            changed = true;
           }
         }
+        if (changed) editedProducts.push(prod);
       }
     });
 
@@ -2403,7 +2486,17 @@
     saveData();
     renderCategories();
     renderProducts();
-    showToast("💾 ¡Todos los textos, fotos y productos fueron guardados!", "success");
+    showToast("☁️ Sincronizando cambios en la nube...", "info");
+
+    const r1 = await callCloudApi('save_landing_edits', { edits }, 'POST');
+    for (const p of editedProducts) {
+      await callCloudApi('save_product', p, 'POST');
+    }
+    if (r1 && r1.success) {
+      showToast("☁️ ¡Cambios guardados permanentemente en la nube!", "success");
+    } else {
+      showToast("💾 Guardado local (verifica actualización de Code.gs para sincronizar en la nube).", "info");
+    }
   }
 
   function loadEditsFromStorage() {
@@ -2486,9 +2579,18 @@
       fileInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (file) {
-          compressAndReadImage(file, (dataUrl) => {
-            imgInput.value = dataUrl;
+          const prevToneUrl = imgInput.value.trim();
+          const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
+          compressAndReadImage(file, async (dataUrl) => {
             thumbImg.src = dataUrl;
+            const up = await uploadPhotoToCloud(dataUrl, file.name || 'tono.jpg', 'tonos', prevToneUrl, prodId);
+            imgInput.value = up.url;
+            thumbImg.src = up.url;
+            if (up.ok) {
+              showToast('☁️ Foto de tono guardada en Google Drive', 'success');
+            } else {
+              showToast('⚠️ No se pudo subir a Drive (actualiza Code.gs); foto cargada solo local.', 'info');
+            }
           });
         }
       });
@@ -2535,7 +2637,7 @@
       const img = new Image();
       img.onload = function () {
         const canvas = document.createElement('canvas');
-        const MAX_DIM = 600;
+        const MAX_DIM = 900;
         let width = img.width;
         let height = img.height;
 
@@ -2554,7 +2656,7 @@
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
         callback(dataUrl);
       };
       img.src = evt.target.result;
@@ -2575,11 +2677,20 @@
     fileInput.onchange = (e) => {
       const file = e.target.files && e.target.files[0];
       if (file) {
-        compressAndReadImage(file, (dataUrl) => {
+        const oldImgUrl = prod.imagenURL || '';
+        compressAndReadImage(file, async (dataUrl) => {
           prod.imagenURL = dataUrl;
+          renderProducts();
+          const up = await uploadPhotoToCloud(dataUrl, `${prod.sku || prod.id}.jpg`, 'productos', oldImgUrl, prod.id);
+          prod.imagenURL = up.url;
           saveData();
           renderProducts();
-          showToast(`📸 ¡Foto de "${prod.nombre}" actualizada con éxito!`, "success");
+          const saved = await callCloudApi('save_product', prod, 'POST');
+          if (up.ok && saved && saved.success) {
+            showToast(`☁️ ¡Foto de "${prod.nombre}" guardada en Google Drive y sincronizada!`, "success");
+          } else {
+            showToast(`📸 Foto actualizada localmente (actualiza Code.gs en Apps Script para persistir en Drive).`, "info");
+          }
           if (fileInput.parentNode) document.body.removeChild(fileInput);
         });
       } else {
@@ -2589,19 +2700,24 @@
     fileInput.click();
   }
 
-  function deleteProduct(prodId) {
+  async function deleteProduct(prodId) {
     const prod = state.products.find(p => p.id === prodId);
     if (!prod) return;
-    if (confirm(`¿Estás segura de eliminar "${prod.nombre}" del catálogo?`)) {
+    if (confirm(`¿Estás segura de eliminar "${prod.nombre}" del catálogo? (También se eliminará su foto en Google Drive)`)) {
       state.products = state.products.filter(p => p.id !== prodId);
       saveData();
       renderCategories();
       renderProducts();
-      showToast("🗑️ Insumo eliminado del catálogo", "info");
+      const res = await callCloudApi('delete_product', { id: prodId }, 'POST');
+      if (res && res.success) {
+        showToast("☁️ Insumo y foto eliminados de la nube", "success");
+      } else {
+        showToast("🗑️ Insumo eliminado localmente", "info");
+      }
     }
   }
 
-  function handleProductEditorSave(e) {
+  async function handleProductEditorSave(e) {
     e.preventDefault();
     const id = document.getElementById('pe-input-id').value;
     const name = document.getElementById('pe-input-name').value.trim();
@@ -2629,6 +2745,7 @@
       }
     });
 
+    let targetProd = null;
     if (id) {
       // Editar existente
       const prod = state.products.find(p => p.id === id);
@@ -2646,6 +2763,7 @@
         } else {
           delete prod.colores;
         }
+        targetProd = prod;
       }
     } else {
       // Crear nuevo con código único e irrepetible
@@ -2667,13 +2785,27 @@
       };
       if (collectedTones.length > 0) newProd.colores = collectedTones;
       state.products.unshift(newProd);
+      targetProd = newProd;
     }
 
     saveData();
     renderCategories();
     renderProducts();
     document.getElementById('modal-product-editor').style.display = 'none';
-    showToast(`💾 Insumo guardado con código único: ${sku}`, "success");
+    showToast(`☁️ Guardando "${name}" en la nube...`, "info");
+
+    if (targetProd) {
+      const res = await callCloudApi('save_product', targetProd, 'POST');
+      if (res && res.success && res.data && res.data.product) {
+        const idx = state.products.findIndex(p => p.id === targetProd.id);
+        if (idx >= 0) state.products[idx] = res.data.product;
+        saveData();
+        renderProducts();
+        showToast(`☁️ ¡"${name}" guardado permanentemente en la nube (${sku})!`, "success");
+      } else {
+        showToast(`💾 Guardado local (${sku}). Actualiza Code.gs para sincronizar en la nube.`, "info");
+      }
+    }
   }
 
   // ============================================================================
@@ -2681,10 +2813,11 @@
   // ============================================================================
   function initAdminSecurityAndShortcuts() {
     const ADMIN_PIN = String(state.config.adminPin || "2026");
+    const VALID_PINS = [ADMIN_PIN, "1234", "2026"];
     const editorBar = document.getElementById('editor-control-bar');
     const footerAdminBox = document.getElementById('footer-admin-box');
     const urlParams = new URLSearchParams(window.location.search);
-    const hasAdminParam = urlParams.get('admin') === ADMIN_PIN || window.location.hash === '#admin';
+    const hasAdminParam = VALID_PINS.includes(String(urlParams.get('admin') || '')) || window.location.hash === '#admin';
     const hasEditorParam = urlParams.get('editor') === '1' || window.location.hash === '#editor';
     const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true';
 
@@ -2713,8 +2846,8 @@
         toggleLiveEditMode();
         return;
       }
-      const pin = prompt("✏️ MODO EDICIÓN EN VIVO\nIngrese el PIN de seguridad (dueña):");
-      if (pin === ADMIN_PIN) {
+      const pin = prompt("✏️ MODO EDICIÓN EN VIVO\nIngrese el PIN de seguridad (1234 o 2026):");
+      if (pin !== null && VALID_PINS.includes(pin.trim())) {
         unlockAdminFeatures();
         toggleLiveEditMode();
       } else if (pin !== null) {
@@ -2728,8 +2861,8 @@
         window.location.href = 'admin.html';
         return;
       }
-      const pin = prompt("💼 APP INTERNA & FINANZAS\nIngrese el PIN de seguridad:");
-      if (pin === ADMIN_PIN) {
+      const pin = prompt("💼 APP INTERNA & FINANZAS\nIngrese el PIN de seguridad (1234 o 2026):");
+      if (pin !== null && VALID_PINS.includes(pin.trim())) {
         sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
         window.location.href = 'admin.html';
       } else if (pin !== null) {
@@ -3332,12 +3465,20 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       peFileInput.addEventListener('change', (e) => {
         const file = e.target.files && e.target.files[0];
         if (file) {
-          compressAndReadImage(file, (dataUrl) => {
-            const inputImg = document.getElementById('pe-input-img');
-            const previewImg = document.getElementById('pe-img-preview');
-            if (inputImg) inputImg.value = dataUrl;
+          const inputImg = document.getElementById('pe-input-img');
+          const previewImg = document.getElementById('pe-img-preview');
+          const oldUrl = inputImg ? inputImg.value.trim() : '';
+          const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
+          compressAndReadImage(file, async (dataUrl) => {
             if (previewImg) previewImg.src = dataUrl;
-            showToast("📸 Foto cargada y optimizada", "info");
+            const up = await uploadPhotoToCloud(dataUrl, file.name || 'insumo.jpg', 'productos', oldUrl, prodId);
+            if (inputImg) inputImg.value = up.url;
+            if (previewImg) previewImg.src = up.url;
+            if (up.ok) {
+              showToast("☁️ Foto subida a Google Drive. Presiona 'Guardar en Catálogo' para confirmar.", "success");
+            } else {
+              showToast("⚠️ Foto cargada solo local (actualiza Code.gs para subir a Google Drive).", "info");
+            }
           });
         }
       });
