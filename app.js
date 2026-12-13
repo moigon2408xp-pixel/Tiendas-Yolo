@@ -3157,11 +3157,11 @@
         const grandTotalBs = grandTotal * rate;
 
         const text =
-          `💅 *TIENDAS YOLO® — NUEVO PEDIDO DE INSUMOS* 💅
+          `✨ *TIENDAS YOLO® — NUEVO PEDIDO DE INSUMOS* ✨
 ━━━━━━━━━━━━━━━━━━━━
 👤 *Manicurista:* ${name}
 📞 *Teléfono:* ${phone}
-${salon ? `💅 *Salón:* ${salon}\n` : ''}📍 *Entrega:* ${address} (${delType})
+${salon ? `🏪 *Salón:* ${salon}\n` : ''}📍 *Entrega:* ${address} (${delType})
 ${state.deliveryDistanceKm ? `🛵 *Distancia GPS:* ${state.deliveryDistanceKm} km desde Urb. El Trébol\n` : ''}${coords ? `🗺️ *Ubicación Maps:* https://maps.google.com/?q=${coords.replace(/\s+/g, '')}\n` : ''}💳 *Método de Pago:* ${method}
 ━━━━━━━━━━━━━━━━━━━━
 📦 *INSUMOS SOLICITADOS:*
@@ -3188,7 +3188,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         const client = document.getElementById('print-client-name').textContent;
         const total = document.getElementById('print-quote-grand-usd').textContent;
         const totalBs = document.getElementById('print-quote-grand-bs').textContent;
-        const text = `💅 *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${id}\n👤 *Para:* ${client}\n💎 *TOTAL:* ${total} (${totalBs})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`;
+        const text = `✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${id}\n👤 *Para:* ${client}\n💎 *TOTAL:* ${total} (${totalBs})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`;
         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
       });
     }
