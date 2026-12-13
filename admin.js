@@ -673,7 +673,7 @@
           } else if (order.estado === 'Confirmado') {
             text += `✅ Hemos confirmado tu pago de $${Number(order.totalUSD).toFixed(2)}. ¡Gracias por tu compra!\n`;
           }
-          text += `\n_“Yo lo compro, Yo lo merezco”_ ✨`;
+          text += `\n_¡Gracias por preferir a Tiendas Yolo®!_ ✨`;
 
           window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
         } else {
@@ -1729,7 +1729,7 @@
       const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
       if (document.getElementById('cfg-banner-title')) document.getElementById('cfg-banner-title').value = bSettings.heroTitle || 'Insumos Profesionales para Manicuristas de Alto Nivel';
       if (document.getElementById('cfg-banner-desc')) document.getElementById('cfg-banner-desc').value = bSettings.heroDesc || 'Todo para tu mesa de trabajo: Esmaltes M&Y, Base Rubber, Geles Constructores, Spider Gel, Pinceles Liner y Kits para Principiantes con entrega inmediata en Maracaibo y envíos a toda Venezuela.';
-      if (document.getElementById('cfg-banner-quote')) document.getElementById('cfg-banner-quote').value = bSettings.heroQuote || 'Yo lo compro, Yo lo merezco.';
+      if (document.getElementById('cfg-banner-quote')) document.getElementById('cfg-banner-quote').value = bSettings.heroQuote || 'Tiendas Yolo® — Maracaibo';
       if (document.getElementById('cfg-top-announcement')) document.getElementById('cfg-top-announcement').value = bSettings.topAnnouncement || '📍 Delivery en Maracaibo con cobro según destino';
     } catch(e){}
 
