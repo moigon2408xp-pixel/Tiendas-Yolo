@@ -2689,7 +2689,8 @@
           if (up.ok && saved && saved.success) {
             showToast(`☁️ ¡Foto de "${prod.nombre}" guardada en Google Drive y sincronizada!`, "success");
           } else {
-            showToast(`📸 Foto actualizada localmente (actualiza Code.gs en Apps Script para persistir en Drive).`, "info");
+            const errTxt = (up && up.error) || (saved && saved.error) || 'Permiso de Google Drive pendiente';
+            showToast(`❌ No se pudo guardar en la nube: ${errTxt}`, "error");
           }
           if (fileInput.parentNode) document.body.removeChild(fileInput);
         });
@@ -3477,7 +3478,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
             if (up.ok) {
               showToast("☁️ Foto subida a Google Drive. Presiona 'Guardar en Catálogo' para confirmar.", "success");
             } else {
-              showToast("⚠️ Foto cargada solo local (actualiza Code.gs para subir a Google Drive).", "info");
+              showToast(`❌ Error subiendo foto a Drive: ${up.error || 'autoriza Google Drive en Apps Script'}`, "error");
             }
           });
         }
