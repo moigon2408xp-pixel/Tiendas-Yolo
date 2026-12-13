@@ -7,16 +7,16 @@
   
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#d585ac">
-  <link rel="icon" type="image/png" href="favicon.png?v=16">
-  <link rel="apple-touch-icon" href="icon-192.png?v=16">
-  <link rel="manifest" href="manifest.webmanifest?v=16">
+  <link rel="icon" type="image/png" href="favicon.png?v=17">
+  <link rel="apple-touch-icon" href="icon-192.png?v=17">
+  <link rel="manifest" href="manifest.webmanifest?v=17">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261213_v16">
+  <link rel="stylesheet" href="styles.css?v=20261213_v17">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -575,7 +575,7 @@
     <div class="admin-controls-group">
 
       <!-- Botón Volver a la Tienda Web Pública -->
-      <a href="index.html" class="admin-pill-btn" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:linear-gradient(135deg, var(--ty-primary), #d45ba8); color:#fff; padding:6px 14px; border-radius:var(--radius-pill); font-weight:700; font-size:0.82rem; box-shadow:0 2px 8px rgba(0,0,0,0.15);" title="Ver Tienda Web Pública">
+      <a href="index.html" class="admin-pill-btn" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:linear-gradient(135deg, #e7c2d3, #d585ac); color:#471431; padding:6px 14px; border-radius:var(--radius-pill); font-weight:700; font-size:0.82rem; box-shadow:0 2px 8px rgba(0,0,0,0.15);" title="Ver Tienda Web Pública">
         🛍️ Ver Tienda Web
       </a>
 
@@ -1108,7 +1108,8 @@
           <div class="buttons-row">
             <button class="btn-primary" id="btn-save-sheets-config">💾 Guardar URL</button>
             <button class="btn-secondary" id="btn-test-sheets-connection">🔄 Probar Conexión</button>
-            <button class="btn-whatsapp-outline" id="btn-force-cloud-sync">☁️ Sincronizar Ahora</button>
+            <button class="btn-whatsapp-outline" id="btn-force-cloud-sync">⬇️ Traer de la Nube</button>
+            <button class="btn-secondary" id="btn-push-inventory-cloud">⬆️ Subir Inventario Local a la Nube</button>
           </div>
 
           <div class="sync-logs-box" id="cloud-sync-logs">
@@ -1701,13 +1702,16 @@
             <div class="form-group">
               <label for="prod-category" class="form-label">Categoría: *</label>
               <select id="prod-category" class="select-styled" required>
-                <option value="Esmaltes y Geles">✨ Esmaltes y Geles</option>
-                <option value="Kits">📦 Kits para Principiantes</option>
-                <option value="Pinceles y Herramientas">🖌️ Pinceles y Herramientas</option>
-                <option value="Tips y Extensiones">📐 Tips y Dual System</option>
-                <option value="Líquidos y Preparación">🧪 Líquidos y Preparación</option>
-                <option value="Pestañas y Belleza">👁️ Pestañas y Belleza</option>
-                <option value="Decoración">💎 Decoración y Cristales</option>
+                <option value="Esmaltes Semipermanentes">✨ Esmaltes Semipermanentes</option>
+                <option value="Preparadores">💧 Preparadores</option>
+                <option value="Uñas Postizas Decoradas">⭐ Uñas Postizas Decoradas</option>
+                <option value="Pinceles">🖌️ Pinceles</option>
+                <option value="Herramientas">🔧 Herramientas</option>
+                <option value="Tips Uñas Jelly y Softgel">📐 Tips Uñas Jelly y Softgel</option>
+                <option value="Geles">💎 Geles</option>
+                <option value="Decoraciones">✨ Decoraciones</option>
+                <option value="Kits">📦 Kits</option>
+                <option value="Otros">🛍️ Otros</option>
               </select>
             </div>
             <div class="form-group">
@@ -1725,10 +1729,17 @@
           </div>
 
           <div class="form-group">
-            <label for="prod-image-url" class="form-label">Foto / Imagen del Insumo (Nombre o URL):</label>
+            <label for="prod-image-url" class="form-label">Foto / Imagen del Insumo (se guarda en Google Drive):</label>
             <div style="display:flex; gap:10px; align-items:center;">
-              <input type="text" id="prod-image-url" class="form-input" placeholder="logo-yolo.png o https://..." value="logo-yolo.png">
-              <img id="prod-image-preview" src="logo-yolo.png" style="width:42px; height:42px; border-radius:6px; object-fit:cover; border:1px solid var(--border-rose);" onerror="this.src='logo-yolo.png'">
+              <input type="text" id="prod-image-url" class="form-input" placeholder="logo-yolo.png o URL de Google Drive" value="logo-yolo.png">
+              <img id="prod-image-preview" src="logo-yolo.png?v=17" style="width:46px; height:46px; border-radius:8px; object-fit:cover; border:1px solid var(--border-rose); flex-shrink:0;" onerror="this.src='logo-yolo.png?v=17'">
+            </div>
+            <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <label class="btn-secondary" style="cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; padding:6px 14px;">
+                📁 Subir foto desde dispositivo (Google Drive)
+                <input type="file" id="prod-file-upload-admin" accept="image/*" style="display:none;">
+              </label>
+              <span id="prod-upload-status" style="font-size:0.76rem; color:var(--text-muted);"></span>
             </div>
           </div>
 
@@ -1913,6 +1924,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261213_v16"></script>
+  <script src="admin.js?v=20261213_v17"></script>
 </body>
 </html>
