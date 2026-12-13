@@ -278,6 +278,77 @@
     }
   }
 
+  function normalizeSheetProduct(r) {
+    if (!r) return null;
+    if (r.id && r.nombre !== undefined) return r;
+    let colores = [];
+    if (r.Colores_JSON) {
+      try {
+        const parsed = JSON.parse(String(r.Colores_JSON));
+        if (Array.isArray(parsed)) colores = parsed;
+      } catch (e) {}
+    }
+    let img = String(r.Imagen_URL || r.imagenURL || 'logo-yolo.png').trim();
+    if (img === 'assets/logo-yolo.jpeg' || img === 'logo-yolo.jpeg') img = 'logo-yolo.png';
+    const obj = {
+      id: String(r.ID_Producto || r.id || ('TY-PROD-' + Date.now())).trim(),
+      sku: String(r.SKU || r.sku || '').trim(),
+      nombre: String(r.Nombre || r.nombre || '').trim(),
+      categoria: String(r.Categoria || r.categoria || 'Otros').trim(),
+      descripcion: String(r.Descripcion || r.descripcion || '').trim(),
+      precioUSD: Number(r.Precio_Venta_USD !== undefined ? r.Precio_Venta_USD : (r.precioUSD || 0)),
+      costoUSD: Number(r.Costo_USD !== undefined ? r.Costo_USD : (r.costoUSD || 0)),
+      stockActual: Number(r.Stock_Actual !== undefined ? r.Stock_Actual : (r.stockActual || 0)),
+      stockMinimo: Number(r.Stock_Minimo !== undefined ? r.Stock_Minimo : (r.stockMinimo || 5)),
+      unidad: String(r.Unidad || r.unidad || 'Unidad').trim(),
+      destacado: String(r.Destacado || r.destacado || 'NO').trim(),
+      activo: String(r.Activo || r.activo || 'SI').trim(),
+      imagenURL: img
+    };
+    if (colores.length > 0) obj.colores = colores;
+    return obj;
+  }
+
+  function compressImageAdmin(file, callback) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      const img = new Image();
+      img.onload = function () {
+        const canvas = document.createElement('canvas');
+        const MAX_DIM = 900;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > MAX_DIM) { height = Math.round(height * (MAX_DIM / width)); width = MAX_DIM; }
+        } else {
+          if (height > MAX_DIM) { width = Math.round(width * (MAX_DIM / height)); height = MAX_DIM; }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        callback(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function syncCatalogFromCloudAdmin(silent = true) {
+    const res = await syncWithSheets('get_all_data');
+    if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
+      if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
+        state.products = res.data.inventario.map(normalizeSheetProduct).filter(Boolean);
+      }
+      saveState();
+      renderAllAdminModules();
+      if (!silent) showToast('☁️ Catálogo sincronizado desde Google Sheets + Drive.', 'success');
+      return true;
+    }
+    return false;
+  }
+
   // ============================================================================
   // SINCRONIZACIÓN PERMANENTE CON GOOGLE SHEETS
   // ============================================================================
@@ -288,7 +359,9 @@
     }
 
     state.isSyncing = true;
-    showToast("Sincronizando con Google Sheets...", "info");
+    if (action !== 'get_all_data') {
+      showToast("Sincronizando con Google Sheets...", "info");
+    }
 
     try {
       const requestOptions = {
@@ -305,18 +378,20 @@
       state.isSyncing = false;
 
       if (json.success) {
-        showToast("¡Sincronizado con Google Sheets exitosamente!", "success");
+        if (action !== 'get_all_data' && action !== 'upload_photo') {
+          showToast("¡Sincronizado con la nube exitosamente!", "success");
+        }
         return { success: true, data: json.data };
       } else {
-        showToast("Respuesta de Sheets: " + (json.error || "Operación procesada"), "info");
+        if (action !== 'get_all_data') {
+          showToast("Respuesta de Sheets: " + (json.error || "Operación procesada"), "info");
+        }
         return { success: false, error: json.error };
       }
     } catch (err) {
       state.isSyncing = false;
       console.warn("Sync Sheets (fallback offline):", err);
-      // Al ser no-cors en muchos despliegues, no bloqueamos la experiencia
-      showToast("Operación guardada permanentemente en el sistema.", "success");
-      return { success: true, localOnly: true };
+      return { success: false, offline: true, error: String(err && err.message || err) };
     }
   }
 
@@ -1930,6 +2005,62 @@
     const formProd = document.getElementById('form-product-entry');
     if (formProd) formProd.addEventListener('submit', handleSaveProduct);
 
+    // Eliminar insumo desde el modal de Inventario (local + nube + foto en Drive)
+    const btnDelProdAdmin = document.getElementById('btn-delete-product-admin');
+    if (btnDelProdAdmin) {
+      btnDelProdAdmin.addEventListener('click', async () => {
+        const prodId = document.getElementById('prod-id').value;
+        const prod = state.products.find(p => p.id === prodId);
+        if (!prod) return;
+        if (!confirm(`¿Seguro que deseas eliminar "${prod.nombre}"? También se eliminará su foto en Google Drive.`)) return;
+        state.products = state.products.filter(p => p.id !== prodId);
+        saveState();
+        renderInventoryTable();
+        document.getElementById('modal-product-entry').style.display = 'none';
+        const res = await syncWithSheets('delete_product', { id: prodId });
+        if (res && res.success) {
+          showToast('☁️ Insumo y foto eliminados de la nube.', 'success');
+        } else {
+          showToast('🗑️ Insumo eliminado localmente.', 'info');
+        }
+      });
+    }
+
+    // Subida directa de foto a Google Drive desde el modal de Inventario
+    const prodFileAdmin = document.getElementById('prod-file-upload-admin');
+    if (prodFileAdmin) {
+      prodFileAdmin.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const imgInput = document.getElementById('prod-image-url');
+        const imgPrev = document.getElementById('prod-image-preview');
+        const statusEl = document.getElementById('prod-upload-status');
+        const oldUrl = imgInput ? imgInput.value.trim() : '';
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        if (statusEl) statusEl.textContent = '☁️ Subiendo a Google Drive...';
+        compressImageAdmin(file, async (dataUrl) => {
+          if (imgPrev) imgPrev.src = dataUrl;
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: file.name || 'insumo.jpg',
+            subfolder: 'productos',
+            oldUrl: oldUrl,
+            productId: prodId
+          });
+          if (res && res.success && res.data && res.data.url) {
+            if (imgInput) imgInput.value = res.data.url;
+            if (imgPrev) imgPrev.src = res.data.url;
+            if (statusEl) statusEl.textContent = '✅ Foto guardada en Google Drive';
+            showToast('☁️ Foto subida a Google Drive. Presiona "Guardar Insumo".', 'success');
+          } else {
+            if (imgInput) imgInput.value = dataUrl;
+            if (statusEl) statusEl.textContent = '⚠️ Solo local (actualiza Code.gs para Drive)';
+            showToast('⚠️ Actualiza Code.gs en Apps Script para activar subida a Drive.', 'info');
+          }
+        });
+      });
+    }
+
     // Regenerar SKU automático al cambiar categoría si es nuevo producto
     const catSelect = document.getElementById('prod-category');
     if (catSelect) {
@@ -2125,8 +2256,11 @@
         const res = await syncWithSheets('ping');
         const box = document.getElementById('cloud-sync-logs');
         if (box) {
-          if (res.success) {
-            box.innerHTML = `🟢 <strong>Conexión exitosa:</strong> Backend de Tiendas Yolo en Sheets respondió OK a las ${new Date().toLocaleTimeString()}.`;
+          if (res.success && res.data) {
+            const driveMsg = res.data.driveReady
+              ? ` · 📁 Google Drive Fotos: <a href="${res.data.photosFolderUrl}" target="_blank" style="color:var(--ty-primary-dark); font-weight:700;">Carpeta Activa</a>`
+              : ' · ⚠️ Falta actualizar Code.gs v2 para fotos en Google Drive';
+            box.innerHTML = `🟢 <strong>Conexión exitosa (v${res.data.storageVersion || 1}):</strong> Backend de Tiendas Yolo respondió OK a las ${new Date().toLocaleTimeString()}${driveMsg}.`;
           } else {
             box.innerHTML = `⚠️ <strong>Respuesta:</strong> ${res.error || res.message || 'Verificada'}`;
           }
@@ -2139,12 +2273,36 @@
       btnForceSync.addEventListener('click', async () => {
         const res = await syncWithSheets('get_all_data');
         if (res.success && res.data) {
-          if (res.data.inventario) state.products = res.data.inventario;
-          if (res.data.pedidos) state.orders = res.data.pedidos;
-          if (res.data.finanzas) state.finances = res.data.finanzas;
+          if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
+            state.products = res.data.inventario.map(normalizeSheetProduct).filter(Boolean);
+          }
+          if (Array.isArray(res.data.pedidos) && res.data.pedidos.length > 0) state.orders = res.data.pedidos;
+          if (Array.isArray(res.data.finanzas) && res.data.finanzas.length > 0) state.finances = res.data.finanzas;
           saveState();
           renderAllAdminModules();
-          showToast("¡Base de datos sincronizada con Sheets!", "success");
+          showToast("☁️ ¡Base de datos traída desde Google Sheets + Drive!", "success");
+        }
+      });
+    }
+
+    const btnPushInvCloud = document.getElementById('btn-push-inventory-cloud');
+    if (btnPushInvCloud) {
+      btnPushInvCloud.addEventListener('click', async () => {
+        if (!state.products || state.products.length === 0) {
+          showToast("No hay productos locales para subir.", "info");
+          return;
+        }
+        if (!confirm(`¿Subir los ${state.products.length} productos locales a Google Sheets (reemplazando la hoja Inventario actual)?`)) return;
+        const res = await syncWithSheets('bulk_sync_inventory', { products: state.products });
+        if (res && res.success && res.data) {
+          if (Array.isArray(res.data.inventario)) {
+            state.products = res.data.inventario;
+            saveState();
+            renderInventoryTable();
+          }
+          showToast(`☁️ ¡${res.data.count || state.products.length} insumos respaldados en Google Sheets + Drive!`, "success");
+        } else {
+          showToast("⚠️ Actualiza primero Code.gs v2 en Apps Script para habilitar el respaldo masivo.", "error");
         }
       });
     }
@@ -2641,6 +2799,7 @@
     initAdminProfileSwitcher();
     fetchLiveBcvRateAdmin(false);
     renderAllAdminModules();
+    syncCatalogFromCloudAdmin(true);
 
     // Actualización de tasa BCV periódica cada 30 min
     setInterval(() => fetchLiveBcvRateAdmin(false), 30 * 60 * 1000);
