@@ -1753,7 +1753,7 @@
           `🚚 *Delivery:* ${delText}\n` +
           `💎 *TOTAL PAGADO:* $${Number(order.totalUSD).toFixed(2)} (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `✨ _“Yo lo compro, Yo lo merezco”_`;
+          `✨ _¡Gracias por preferir a Tiendas Yolo®!_`;
 
         window.open(`https://wa.me/584146553430?text=${encodeURIComponent(text)}`, '_blank');
       };
@@ -3171,7 +3171,7 @@ ${state.cart.map(i => `• ${i.quantity}x ${i.nombre} ($${(i.precioUSD * i.quant
 🚚 *Delivery:* ${deliveryLabel}
 💎 *TOTAL A PAGAR:* $${grandTotal.toFixed(2)} (Bs. ${grandTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
 ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━━━━━━━━━━
-✨ _“Yo lo compro, Yo lo merezco”_`;
+✨ _¡Gracias por preferir a Tiendas Yolo®!_`;
 
         window.open(`https://wa.me/584146553430?text=${encodeURIComponent(text)}`, '_blank');
       });
