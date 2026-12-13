@@ -666,7 +666,7 @@
           let cleanPhone = order.telefono.replace(/\D/g, '');
           if (!cleanPhone.startsWith('58')) cleanPhone = '58' + cleanPhone.replace(/^0+/, '');
           
-          let text = `💅 *¡Hola ${order.cliente}!* Te escribimos de *Tiendas Yolo®*.\n`;
+          let text = `✨ *¡Hola ${order.cliente}!* Te escribimos de *Tiendas Yolo®*.\n`;
           text += `Tu pedido *#${order.id}* se encuentra actualmente en estado: *${(order.estado || 'Confirmado').toUpperCase()}*.\n`;
           if (order.estado === 'En Delivery') {
             text += `🚚 El repartidor ya va en ruta hacia tu dirección: ${order.direccion}.\n`;
@@ -1173,7 +1173,7 @@
         <div style="font-size:0.84rem; color:var(--text-secondary);">
           <div>📱 <strong>WhatsApp:</strong> ${c.telefono}</div>
           ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${c.instagram}</div>` : ''}
-          ${c.salonNegocio ? `<div>💅 <strong>Salón:</strong> ${c.salonNegocio}</div>` : ''}
+          ${c.salonNegocio ? `<div>🏪 <strong>Salón:</strong> ${c.salonNegocio}</div>` : ''}
           <div>📍 <strong>Zona:</strong> ${c.zonaMaracaibo || 'Maracaibo'}</div>
         </div>
         <div style="background:var(--bg-subtle); padding:8px 12px; border-radius:var(--radius-sm); font-size:0.8rem; display:flex; justify-content:space-between; border:1px solid var(--border-light);">
@@ -1196,7 +1196,7 @@
         let phone = btn.dataset.phone.replace(/\D/g, '');
         if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
         const clientName = btn.dataset.name || 'Manicurista';
-        const msg = `💅 ¡Hola ${clientName}! Te saludamos cordialmente de Tiendas Yolo (Maracaibo). Nos comunicamos para coordinar los detalles de tus pedidos y despachos de insumos para uñas. ¿En qué podemos apoyarte hoy?`;
+        const msg = `✨ ¡Hola ${clientName}! Te saludamos cordialmente de Tiendas Yolo (Maracaibo). Nos comunicamos para coordinar los detalles de tus pedidos y despachos de insumos para uñas. ¿En qué podemos apoyarte hoy?`;
         window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
       });
     });
@@ -2060,7 +2060,7 @@
         const qId = document.getElementById('print-quote-id').textContent;
         const cName = document.getElementById('print-client-name').textContent;
         const tUSD = document.getElementById('print-quote-grand-usd').textContent;
-        const text = encodeURIComponent(`💅 *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tUSD}\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
+        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tUSD}\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
         window.open(`https://wa.me/?text=${text}`, '_blank');
       });
     }
