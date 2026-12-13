@@ -17,9 +17,10 @@
 
   // Resuelve rutas de imagen para soportar raíz o subcarpeta assets/
   function resolveImgPath(filename) {
-    if (!filename) return 'logo-yolo.png';
+    if (!filename) return 'logo-yolo.png?v=16';
     if (filename.startsWith('http') || filename.startsWith('data:')) return filename;
-    return filename.replace(/^assets\//, '');
+    const clean = filename.replace(/^assets\//, '');
+    return clean === 'logo-yolo.png' ? 'logo-yolo.png?v=16' : clean;
   }
 
   // CATÁLOGO SEMILLA INICIAL
