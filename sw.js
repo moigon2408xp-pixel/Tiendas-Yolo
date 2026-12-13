@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-cache-v16';
+const CACHE_NAME = 'tiendas-yolo-cache-v17';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -25,8 +25,7 @@ const STATIC_ASSETS = [
   './spider-gel-negro.jpg',
   './spider-gel-blanco.jpg',
   './spider-gel-oro.jpg',
-  './spider-gel-plata.jpg',
-  './hero-banner-shelf.jpg'
+  './spider-gel-plata.jpg'
 ];
 
 self.addEventListener('install', event => {
