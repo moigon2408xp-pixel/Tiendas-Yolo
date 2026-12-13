@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-cache-v14';
+const CACHE_NAME = 'tiendas-yolo-cache-v15';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -17,7 +17,9 @@ const STATIC_ASSETS = [
   './logo-yolo.png',
   './favicon.png',
   './icon-192.png',
+  './icon-192-maskable.png',
   './icon-512.png',
+  './icon-512-maskable.png',
   './screenshot-desktop.png',
   './screenshot-mobile.png',
   './spider-gel-negro.jpg',
