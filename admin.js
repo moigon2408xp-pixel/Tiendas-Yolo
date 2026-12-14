@@ -1555,10 +1555,10 @@
     const category = document.getElementById('prod-category').value;
     let sku = document.getElementById('prod-sku').value.trim();
     const desc = document.getElementById('prod-desc').value.trim();
-    const price = Number(document.getElementById('prod-price-usd').value);
-    const cost = Number(document.getElementById('prod-cost-usd').value);
-    const stock = Number(document.getElementById('prod-stock').value);
-    const stockMin = Number(document.getElementById('prod-stock-min').value);
+    const price = parseFloat(String(document.getElementById('prod-price-usd').value || '').replace(',', '.'));
+    const cost = parseFloat(String(document.getElementById('prod-cost-usd').value || '0').replace(',', '.')) || 0;
+    const stock = parseInt(document.getElementById('prod-stock').value || '0', 10) || 0;
+    const stockMin = parseInt(document.getElementById('prod-stock-min').value || '5', 10) || 5;
     const featured = document.getElementById('prod-featured').value;
 
     const imgInput = document.getElementById('prod-image-url');
@@ -1756,7 +1756,7 @@
     if (delivKmInput) delivKmInput.value = 0.50;
 
     const cashDiscInput = document.getElementById('cfg-cash-discount');
-    if (cashDiscInput) cashDiscInput.value = state.config.cashDiscountPercent !== undefined ? state.config.cashDiscountPercent : 10;
+    if (cashDiscInput) cashDiscInput.value = 0;
 
     const heroBgImgInput = document.getElementById('cfg-hero-bg-img');
     if (heroBgImgInput) heroBgImgInput.value = state.config.heroBgImage || 'hero-banner-shelf.jpg';
@@ -2320,8 +2320,7 @@
         state.config.whatsappNumber = document.getElementById('cfg-whatsapp').value.trim();
         state.config.adminPin = document.getElementById('cfg-admin-pin').value.trim() || '2026';
         state.config.deliveryPerKm = 0.50;
-        const cashDiscVal = parseFloat(document.getElementById('cfg-cash-discount').value);
-        state.config.cashDiscountPercent = !isNaN(cashDiscVal) ? cashDiscVal : 10;
+        state.config.cashDiscountPercent = 0;
         const heroBgImg = document.getElementById('cfg-hero-bg-img') ? document.getElementById('cfg-hero-bg-img').value.trim() : 'hero-banner-shelf.jpg';
         state.config.heroBgImage = heroBgImg || 'hero-banner-shelf.jpg';
         const heroOpacityVal = document.getElementById('cfg-hero-bg-opacity') ? parseInt(document.getElementById('cfg-hero-bg-opacity').value, 10) : 35;
