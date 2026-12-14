@@ -7,16 +7,16 @@
   
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#d585ac">
-  <link rel="icon" type="image/png" href="favicon.png?v=18">
-  <link rel="apple-touch-icon" href="icon-192.png?v=18">
-  <link rel="manifest" href="manifest.webmanifest?v=18">
+  <link rel="icon" type="image/png" href="favicon.png?v=20">
+  <link rel="apple-touch-icon" href="icon-192.png?v=20">
+  <link rel="manifest" href="manifest.webmanifest?v=20">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261213_v19">
+  <link rel="stylesheet" href="styles.css?v=20261214_v20">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -273,10 +273,11 @@
       border-color: var(--border-rose);
     }
     .admin-tab-btn.active {
-      background: linear-gradient(135deg, var(--ty-primary), #521235);
-      color: #ffffff;
-      border-color: var(--ty-primary);
-      box-shadow: 0 4px 12px rgba(112, 26, 73, 0.3);
+      background: linear-gradient(135deg, #e7c2d3, #d585ac);
+      color: #471431;
+      border-color: #cb5b95;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(213, 133, 172, 0.38);
     }
     .tab-badge {
       background: #ef4444;
@@ -285,6 +286,14 @@
       font-weight: 800;
       padding: 1px 7px;
       border-radius: var(--radius-pill);
+    }
+    .tab-badge.tab-badge-soft {
+      background: #cb5b95;
+      color: #ffffff;
+    }
+    .admin-tab-btn.active .tab-badge.tab-badge-soft {
+      background: #471431;
+      color: #fdf6f9;
     }
 
     /* PIN Lock */
@@ -372,6 +381,7 @@
     .currency-card.pm-card::before { background: #10b981; }
     .currency-card.cash-card::before { background: #059669; }
     .currency-card.binance-card::before { background: #f59e0b; }
+    .currency-card.zelle-card::before { background: #7c3aed; }
 
     .currency-card-header {
       display: flex;
@@ -633,6 +643,11 @@
       <span>📊</span>
       <span>Dashboard</span>
     </button>
+    <button type="button" class="admin-tab-btn" data-tab="admin-sales">
+      <span>🧾</span>
+      <span>Registro de Ventas</span>
+      <span class="tab-badge tab-badge-soft" id="admin-sales-today-count">0</span>
+    </button>
     <button type="button" class="admin-tab-btn" data-tab="admin-orders">
       <span>📦</span>
       <span>Pedidos</span>
@@ -671,6 +686,19 @@
 
     <!-- SUB-VISTA 1: DASHBOARD EJECUTIVO -->
     <div id="subtab-admin-dashboard" class="admin-subtab-content active">
+
+      <!-- ACCESOS RÁPIDOS DE OPERACIÓN DIARIA -->
+      <div class="dash-quick-bar">
+        <button type="button" class="btn-primary dash-quick-primary" id="btn-dash-new-sale">
+          🧾 + Registrar Venta Directa
+        </button>
+        <button type="button" class="btn-secondary" id="btn-dash-go-sales">
+          📋 Ver Registro de Ventas
+        </button>
+        <button type="button" class="btn-secondary" id="btn-dash-quick-movement">
+          💰 + Movimiento de Caja
+        </button>
+      </div>
       
       <!-- TARJETAS KPI -->
       <div class="kpi-grid">
@@ -734,6 +762,131 @@
           <span class="panel-tag">Tiempo Real</span>
         </div>
         <div class="finance-bars-summary" id="dashboard-finance-bars"></div>
+      </div>
+
+    </div>
+
+    <!-- SUB-VISTA 1B: REGISTRO DE VENTAS EFECTIVAS (CUADERNO DIGITAL) -->
+    <div id="subtab-admin-sales" class="admin-subtab-content" style="display:none;">
+      
+      <!-- BANNER PRINCIPAL DEL MÓDULO -->
+      <div class="sales-hero-banner">
+        <div class="sales-hero-text">
+          <h3 class="sales-hero-title">🧾 Registro de Ventas Efectivas</h3>
+          <p class="sales-hero-desc">
+            Anota aquí las ventas que concretes por WhatsApp, teléfono, Instagram o en persona (fuera de la tienda web).
+            Al guardar una venta, el sistema <strong>descuenta el stock automáticamente</strong>, registra el ingreso en tu <strong>Caja / Libro Diario</strong> y actualiza el historial de la clienta.
+          </p>
+        </div>
+        <div class="sales-hero-actions">
+          <button type="button" class="btn-primary sales-cta-btn" id="btn-open-direct-sale">
+            ➕ Registrar Venta Directa
+          </button>
+          <button type="button" class="btn-secondary" id="btn-export-sales-csv">
+            📥 Exportar CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- FILTROS DE PERÍODO CONTABLE (DIARIO, SEMANAL, MENSUAL, PERSONALIZADO) -->
+      <div class="finance-date-filter-bar sales-period-bar">
+        <span style="font-weight:700; font-size:0.86rem; color:var(--text-main);">📅 Período:</span>
+        <button type="button" class="btn-filter-date btn-sales-period active" data-sales-period="today">Hoy (Diario)</button>
+        <button type="button" class="btn-filter-date btn-sales-period" data-sales-period="week">Esta Semana</button>
+        <button type="button" class="btn-filter-date btn-sales-period" data-sales-period="month">Este Mes</button>
+        <button type="button" class="btn-filter-date btn-sales-period" data-sales-period="all">Todo el Historial</button>
+        <button type="button" class="btn-filter-date btn-sales-period" data-sales-period="custom" id="btn-sales-period-custom">📆 Personalizado</button>
+
+        <div id="sales-custom-range-inputs" class="sales-custom-range-box" style="display:none;">
+          <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">Desde:</span>
+          <input type="date" id="sales-range-from" class="form-input" style="padding:5px 9px; font-size:0.82rem; width:auto;">
+          <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">Hasta:</span>
+          <input type="date" id="sales-range-to" class="form-input" style="padding:5px 9px; font-size:0.82rem; width:auto;">
+          <button type="button" class="btn-primary" id="btn-apply-sales-custom-range" style="padding:5px 14px; font-size:0.82rem; border-radius:var(--radius-pill);">
+            🔍 Filtrar
+          </button>
+        </div>
+      </div>
+
+      <!-- TARJETAS KPI DE VENTAS DEL PERÍODO -->
+      <div class="kpi-grid" style="margin-bottom:18px;">
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap" style="background:rgba(213,133,172,0.22); color:#9e3c71;">💵</div>
+          <div class="kpi-info">
+            <span class="kpi-title">Ventas Efectivas</span>
+            <h3 class="kpi-value" id="sales-kpi-total-usd">$0.00</h3>
+            <span class="kpi-sub" id="sales-kpi-total-bs">Bs. 0,00 · 0 ventas</span>
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap" style="background:#fdf2f8; color:#cb5b95;">🛍️</div>
+          <div class="kpi-info">
+            <span class="kpi-title">Unidades Vendidas</span>
+            <h3 class="kpi-value" id="sales-kpi-units">0</h3>
+            <span class="kpi-sub" id="sales-kpi-avg-ticket">Ticket prom: $0.00</span>
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap" style="background:#dcfce7; color:#15803d;">📈</div>
+          <div class="kpi-info">
+            <span class="kpi-title">Ganancia Estimada</span>
+            <h3 class="kpi-value highlight-profit" id="sales-kpi-profit-usd">$0.00</h3>
+            <span class="kpi-sub" id="sales-kpi-margin">Margen: 0%</span>
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap" style="background:#e0f2fe; color:#0369a1;">💳</div>
+          <div class="kpi-info" style="min-width:0; flex:1;">
+            <span class="kpi-title">Por Método de Pago</span>
+            <div id="sales-kpi-methods" class="sales-methods-mini-list">Sin cobros en el período</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FILTRO POR CANAL Y BUSCADOR -->
+      <div class="module-action-bar" style="margin-bottom:14px;">
+        <div class="filters-row">
+          <button type="button" class="filter-pill active" data-sales-channel="all">Todas (<span id="sales-count-all">0</span>)</button>
+          <button type="button" class="filter-pill" data-sales-channel="directa">📱 Directas / Tlf (<span id="sales-count-direct">0</span>)</button>
+          <button type="button" class="filter-pill" data-sales-channel="web">🌐 Tienda Web (<span id="sales-count-web">0</span>)</button>
+          <label class="sales-show-void-toggle">
+            <input type="checkbox" id="sales-toggle-voided">
+            <span>Ver anuladas</span>
+          </label>
+        </div>
+        <div class="search-micro-box wide-search">
+          <input type="text" id="sales-search-input" placeholder="Buscar por clienta, producto, pago o folio...">
+        </div>
+      </div>
+
+      <!-- LISTADO DE VENTAS EFECTIVAS (TABLA EN PC + TARJETAS EN CELULAR) -->
+      <div class="panel-box full-width-panel">
+        <div class="panel-header">
+          <h4 class="panel-title">📒 Historial de Ventas Efectivas</h4>
+          <span class="panel-tag" id="sales-period-badge">Hoy</span>
+        </div>
+
+        <!-- Vista Tabla (Computadora) -->
+        <div class="table-responsive sales-desktop-view">
+          <table class="styled-table" id="sales-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Folio / Canal</th>
+                <th>Clienta</th>
+                <th>Productos Vendidos</th>
+                <th>Pago</th>
+                <th>Total BCV</th>
+                <th>Ganancia Est.</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="sales-table-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Vista Tarjetas (Celular) -->
+        <div class="sales-mobile-view" id="sales-mobile-cards"></div>
       </div>
 
     </div>
@@ -850,6 +1003,18 @@
           </div>
           <div class="currency-val-main" id="cur-binance-usd">$0.00</div>
           <div class="currency-val-sub">Cripto & Dólares Digitales</div>
+        </div>
+
+        <div class="currency-card zelle-card">
+          <div class="currency-card-header">
+            <span class="currency-name" style="display:inline-flex; align-items:center; gap:6px;">
+              <span style="font-size:1.1rem;">🏦</span>
+              Zelle ($)
+            </span>
+            <span style="font-size:0.8rem; font-weight:700; color:#6d28d9; background:rgba(124,58,237,0.12); padding:2px 8px; border-radius:10px;">USD</span>
+          </div>
+          <div class="currency-val-main" id="cur-zelle-usd">$0.00</div>
+          <div class="currency-val-sub">Transferencia Internacional</div>
         </div>
       </div>
 
@@ -1035,9 +1200,9 @@
           
           <div class="admin-guide-card">
             <div class="guide-step-badge">1</div>
-            <h4 class="guide-card-title">🏪 Venta en Mostrador (POS)</h4>
+            <h4 class="guide-card-title">🧾 Registro de Ventas (WhatsApp / Tlf / Presencial)</h4>
             <p class="guide-card-text">
-              Haz clic en el botón <strong>🏪 Venta Mostrador</strong> en la barra superior. Selecciona los insumos que la manicurista está llevando, elige el método de pago (Efectivo $, Pago Móvil o Binance Pay) y presiona "Procesar Venta". El sistema descuenta el stock automáticamente e ingresa el dinero a la caja correspondiente.
+              Abre la pestaña <strong>🧾 Registro de Ventas</strong> y pulsa <strong>➕ Registrar Venta Directa</strong>. Elige a la clienta (o escribe su nombre para guardarla), agrega los insumos que llevó, selecciona el método de pago y guarda. El sistema <strong>descuenta el stock automáticamente</strong>, registra el cobro en tu Caja y te deja filtrar tus ventas por día, semana, mes o rango personalizado.
             </p>
           </div>
 
@@ -1479,7 +1644,193 @@
     </div>
   </div>
 
-  >
+  <!-- MODAL 1: REGISTRAR VENTA DIRECTA (CON DESCUENTO AUTOMÁTICO DE INVENTARIO Y CAJA) -->
+  <div class="modal-overlay" id="modal-direct-sale" style="display:none;">
+    <div class="modal-window" style="max-width:760px;">
+      <div class="modal-header">
+        <h3 class="modal-title">🧾 Registrar Venta Directa</h3>
+        <button type="button" class="close-modal-btn" data-close-modal="modal-direct-sale">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-direct-sale">
+
+          <!-- PASO 1: CLIENTA Y CANAL -->
+          <div class="ds-section-card">
+            <div class="ds-section-heading">
+              <span class="ds-step-num">1</span>
+              <span>Datos de la Clienta y Canal</span>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:10px;">
+                <label for="ds-client-select" class="form-label">Clienta registrada (opcional):</label>
+                <select id="ds-client-select" class="select-styled">
+                  <option value="">-- Nueva clienta / Escribir abajo --</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:10px;">
+                <label for="ds-date" class="form-label">Fecha de la Venta: *</label>
+                <input type="date" id="ds-date" class="form-input" required>
+              </div>
+            </div>
+
+            <div class="form-grid-3">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-client-name" class="form-label">Nombre de la Clienta: *</label>
+                <input type="text" id="ds-client-name" class="form-input" placeholder="Ej: María Pérez" required>
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-client-phone" class="form-label">WhatsApp / Teléfono:</label>
+                <input type="tel" id="ds-client-phone" class="form-input" placeholder="Ej: 0414-1234567">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-channel" class="form-label">¿Por dónde compró?: *</label>
+                <select id="ds-channel" class="select-styled" required>
+                  <option value="WhatsApp" selected>📱 WhatsApp</option>
+                  <option value="Teléfono">📞 Llamada / Teléfono</option>
+                  <option value="Instagram">📸 Instagram</option>
+                  <option value="Presencial">🏪 Presencial / Retiro</option>
+                  <option value="Otro">🛍️ Otro canal</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="ds-client-salon" class="form-label" style="font-size:0.78rem;">Salón / Zona (opcional — se guarda automáticamente en tu directorio de clientas):</label>
+              <input type="text" id="ds-client-salon" class="form-input" placeholder="Ej: Studio Bella Vista · Maracaibo">
+            </div>
+          </div>
+
+          <!-- PASO 2: PRODUCTOS DEL INVENTARIO -->
+          <div class="ds-section-card">
+            <div class="ds-section-heading" style="justify-content:space-between;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="ds-step-num">2</span>
+                <span>Productos Vendidos <small style="font-weight:500; opacity:0.8;">(descuenta stock solo)</small></span>
+              </div>
+              <button type="button" id="btn-toggle-ds-custom" class="ds-link-btn">+ Artículo fuera de catálogo</button>
+            </div>
+
+            <div class="form-group" style="margin-bottom:8px;">
+              <input type="text" id="ds-prod-filter" class="form-input" placeholder="🔎 Filtrar producto por nombre o SKU..." autocomplete="off">
+            </div>
+
+            <div class="ds-add-product-grid">
+              <div class="form-group" style="margin-bottom:0; grid-column: 1 / -1;">
+                <label for="ds-prod-select" class="form-label">Producto del Inventario:</label>
+                <select id="ds-prod-select" class="select-styled" style="width:100%;"></select>
+              </div>
+
+              <div class="form-group" id="ds-tone-wrap" style="margin-bottom:0; display:none; grid-column: 1 / -1;">
+                <label for="ds-tone-select" class="form-label">Tono / Variante:</label>
+                <select id="ds-tone-select" class="select-styled" style="width:100%;"></select>
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="ds-prod-qty" class="form-label">Cantidad:</label>
+                <input type="number" id="ds-prod-qty" class="form-input" value="1" min="1" step="1">
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="ds-prod-price" class="form-label">Precio Unit. ($ BCV):</label>
+                <input type="number" id="ds-prod-price" class="form-input" step="0.01" min="0" placeholder="0.00">
+              </div>
+
+              <div class="form-group" style="margin-bottom:0; display:flex; align-items:flex-end;">
+                <button type="button" class="btn-primary" id="btn-ds-add-item" style="width:100%; justify-content:center; padding:10px 14px;">
+                  ➕ Añadir
+                </button>
+              </div>
+            </div>
+
+            <!-- SUB-BLOQUE OPCIONAL: ARTÍCULO FUERA DE CATÁLOGO -->
+            <div id="ds-custom-item-box" class="ds-custom-box" style="display:none;">
+              <div style="font-size:0.78rem; font-weight:700; color:var(--ty-primary); margin-bottom:8px;">
+                ✏️ Agregar producto manual (aún no cargado en el inventario — no descuenta stock):
+              </div>
+              <div class="form-grid-3">
+                <div class="form-group" style="margin-bottom:6px;">
+                  <label class="form-label" style="font-size:0.74rem;">Nombre del artículo:</label>
+                  <input type="text" id="ds-custom-name" class="form-input" placeholder="Ej: Lima 100/180">
+                </div>
+                <div class="form-group" style="margin-bottom:6px;">
+                  <label class="form-label" style="font-size:0.74rem;">Cant. / Precio ($):</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="number" id="ds-custom-qty" class="form-input" value="1" min="1" style="width:62px;">
+                    <input type="number" id="ds-custom-price" class="form-input" step="0.01" min="0" placeholder="$ Venta">
+                  </div>
+                </div>
+                <div class="form-group" style="margin-bottom:6px; display:flex; align-items:flex-end;">
+                  <button type="button" class="btn-secondary" id="btn-ds-add-custom" style="width:100%; justify-content:center;">+ Añadir manual</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- CARRITO INTERNO DE LA VENTA -->
+            <div id="ds-items-list" class="ds-items-list">
+              <div class="ds-empty-items">Aún no has añadido productos a esta venta. Selecciona uno arriba y pulsa <strong>➕ Añadir</strong>.</div>
+            </div>
+          </div>
+
+          <!-- PASO 3: PAGO Y RESUMEN -->
+          <div class="ds-section-card">
+            <div class="ds-section-heading">
+              <span class="ds-step-num">3</span>
+              <span>Cobro y Caja Destino</span>
+            </div>
+
+            <div class="form-grid-3">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-payment-method" class="form-label">Método de Pago / Caja: *</label>
+                <select id="ds-payment-method" class="select-styled" required>
+                  <option value="Pago Móvil" selected>📲 Pago Móvil (Bs)</option>
+                  <option value="Efectivo $">💵 Efectivo Dólares ($)</option>
+                  <option value="Binance">🟡 Binance Pay (USDT)</option>
+                  <option value="Zelle">🏦 Zelle ($)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-payment-ref" class="form-label">Referencia (opcional):</label>
+                <input type="text" id="ds-payment-ref" class="form-input" placeholder="Ej: Ref #4821">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-notes" class="form-label">Nota / Entrega:</label>
+                <input type="text" id="ds-notes" class="form-input" placeholder="Ej: Retiró en Av. C2">
+              </div>
+            </div>
+
+            <!-- RESUMEN TOTAL EN VIVO -->
+            <div class="ds-summary-box">
+              <div class="ds-summary-main">
+                <span class="ds-summary-label">Total de la Venta</span>
+                <div class="ds-summary-usd-row">
+                  <strong id="ds-summary-usd">$0.00</strong>
+                  <span class="price-bcv-tag">BCV</span>
+                </div>
+                <div class="ds-summary-bs" id="ds-summary-bs">Bs. 0,00</div>
+              </div>
+              <div class="ds-summary-meta">
+                <div>📦 <span id="ds-summary-units">0</span> unidades</div>
+                <div>💸 Costo est.: <strong id="ds-summary-cost">$0.00</strong></div>
+                <div style="color:#15803d; font-weight:700;">📈 Ganancia est.: <strong id="ds-summary-profit">+$0.00</strong></div>
+              </div>
+            </div>
+
+            <p class="ds-auto-sync-note">
+              ✅ Al guardar: descuenta el stock del inventario, ingresa el monto a tu Caja/Libro Diario, actualiza la clienta y respalda en Google Sheets.
+            </p>
+          </div>
+
+          <div class="modal-footer-buttons">
+            <button type="button" class="btn-secondary" data-close-modal="modal-direct-sale">Cancelar</button>
+            <button type="submit" class="btn-primary" id="btn-submit-direct-sale" style="padding:11px 22px; font-weight:800;">
+              ✅ Confirmar y Guardar Venta
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL 2: CIERRE DE CAJA DIARIO (REPORTE Z) -->
   <div class="modal-overlay" id="modal-daily-close-report" style="display:none;">
@@ -1531,6 +1882,10 @@
           <span>🟡 Binance Pay ($):</span>
           <strong id="rz-binance-usd">$0.00</strong>
         </div>
+        <div class="row-item">
+          <span>🏦 Zelle ($):</span>
+          <strong id="rz-zelle-usd">$0.00</strong>
+        </div>
 
         <div class="divider-line"></div>
         <div class="row-item">
@@ -1569,6 +1924,12 @@
         <button class="close-modal-btn" data-close-modal="modal-finance-entry">✕</button>
       </div>
       <div class="modal-body">
+        <div class="fin-sales-bridge-banner">
+          <span>💡 ¿Vas a anotar una <strong>venta de productos</strong>? Regístrala en <strong>Registro de Ventas</strong> para descontar el stock automáticamente.</span>
+          <button type="button" class="btn-secondary" id="btn-fin-bridge-to-sale" style="padding:5px 12px; font-size:0.78rem; white-space:nowrap;">
+            🧾 Ir a Registro de Ventas
+          </button>
+        </div>
         <form id="form-finance-entry">
           <div class="form-grid-2">
             <div class="form-group">
@@ -1649,6 +2010,7 @@
                 <option value="Efectivo $">💵 Efectivo Dólares ($)</option>
                 <option value="Pago Móvil">📲 Banesco Pago Móvil (Bs)</option>
                 <option value="Binance">🟡 Binance Pay ($ USDT)</option>
+                <option value="Zelle">🏦 Zelle ($)</option>
               </select>
             </div>
             <div class="form-group">
@@ -1924,6 +2286,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261213_v18"></script>
+  <script src="admin.js?v=20261214_v20"></script>
 </body>
 </html>
