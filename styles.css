@@ -5440,3 +5440,478 @@ body.theme-dark .club-intro-card p {
     font-size: 1.45rem !important;
   }
 }
+
+/* ============================================================================
+   MÓDULO REGISTRO DE VENTAS EFECTIVAS (v20 — ESTÉTICA ROSADO PASTEL TIENDAS YOLO)
+   ============================================================================ */
+.dash-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.dash-quick-primary {
+  font-weight: 800;
+  padding: 10px 20px;
+}
+
+.sales-hero-banner {
+  background: linear-gradient(135deg, #f7e4ee 0%, #efd2e1 55%, #e7c2d3 100%);
+  border: 1px solid rgba(203, 91, 149, 0.35);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  box-shadow: 0 6px 20px rgba(213, 133, 172, 0.22);
+}
+
+.sales-hero-text {
+  flex: 1 1 320px;
+}
+
+.sales-hero-title {
+  font-family: var(--font-serif);
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: #471431;
+  margin-bottom: 6px;
+}
+
+.sales-hero-desc {
+  font-size: 0.87rem;
+  line-height: 1.5;
+  color: #5c2142;
+  margin: 0;
+}
+
+.sales-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sales-cta-btn {
+  padding: 11px 22px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  background: linear-gradient(135deg, #cb5b95 0%, #b44780 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  box-shadow: 0 6px 16px rgba(180, 71, 128, 0.34);
+}
+
+.sales-cta-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.sales-custom-range-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+  background: rgba(213, 133, 172, 0.12);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-rose);
+}
+
+.sales-methods-mini-list {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.sales-show-void-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sales-channel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.sales-channel-badge.ch-wa { background: #dcfce7; color: #166534; }
+.sales-channel-badge.ch-phone { background: #e0f2fe; color: #075985; }
+.sales-channel-badge.ch-ig { background: #fce7f3; color: #9d174d; }
+.sales-channel-badge.ch-store { background: #fef3c7; color: #92400e; }
+.sales-channel-badge.ch-web { background: #ede9fe; color: #5b21b6; }
+.sales-channel-badge.ch-void { background: #fee2e2; color: #b91c1c; text-decoration: line-through; }
+
+.sales-pay-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.sales-row-voided {
+  opacity: 0.58;
+}
+
+/* Vista responsive PC (tabla) vs Móvil (tarjetas cómodas) */
+.sales-mobile-view {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sales-mobile-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sales-mobile-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sales-mobile-card-items {
+  font-size: 0.84rem;
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+
+.sales-mobile-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.sales-mobile-card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: nowrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-light);
+}
+
+.sales-mobile-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+#subtab-admin-sales .search-micro-box {
+  flex: 1 1 240px;
+  max-width: 340px;
+}
+
+#subtab-admin-sales .search-micro-box input {
+  width: 100%;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-rose);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 0.84rem;
+}
+
+#subtab-admin-sales .search-micro-box input:focus {
+  outline: none;
+  border-color: var(--ty-primary);
+  box-shadow: 0 0 0 3px rgba(213, 133, 172, 0.22);
+}
+
+/* Modal Registrar Venta Directa */
+.ds-section-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.ds-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--ty-primary);
+  margin-bottom: 12px;
+}
+
+.ds-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e7c2d3, #d585ac);
+  color: #471431;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ds-link-btn {
+  background: none;
+  border: none;
+  color: var(--ty-primary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ds-add-product-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ds-custom-box {
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-rose);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.ds-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ds-empty-items {
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 14px 10px;
+}
+
+.ds-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-rose);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+}
+
+.ds-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ds-item-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.ds-item-sub {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.ds-item-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ds-item-total {
+  text-align: right;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--ty-primary);
+}
+
+.ds-summary-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, rgba(231, 194, 211, 0.45), rgba(213, 133, 172, 0.25));
+  border: 1.5px solid rgba(203, 91, 149, 0.45);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  margin-top: 6px;
+}
+
+.ds-summary-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #5c2142;
+}
+
+.ds-summary-usd-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: #471431;
+  line-height: 1.15;
+}
+
+.ds-summary-bs {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #5c2142;
+}
+
+.ds-summary-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.82rem;
+  color: var(--text-main);
+  text-align: right;
+}
+
+.ds-auto-sync-note {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  margin: 10px 0 0;
+  line-height: 1.4;
+}
+
+.fin-sales-bridge-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, rgba(231, 194, 211, 0.35), rgba(213, 133, 172, 0.18));
+  border: 1px solid rgba(203, 91, 149, 0.35);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.8rem;
+  color: var(--text-main);
+}
+
+/* Modo Oscuro — Registro de Ventas */
+body.theme-dark .sales-hero-banner {
+  background: linear-gradient(135deg, #351629 0%, #481d38 55%, #5b2447 100%);
+  border-color: rgba(231, 194, 211, 0.3);
+}
+
+body.theme-dark .sales-hero-title {
+  color: #fce7f3;
+}
+
+body.theme-dark .sales-hero-desc {
+  color: #f3d0e3;
+}
+
+body.theme-dark .ds-summary-box {
+  background: linear-gradient(135deg, rgba(213, 133, 172, 0.2), rgba(203, 91, 149, 0.15));
+  border-color: rgba(231, 194, 211, 0.35);
+}
+
+body.theme-dark .ds-summary-label,
+body.theme-dark .ds-summary-bs {
+  color: #f3d0e3;
+}
+
+body.theme-dark .ds-summary-usd-row {
+  color: #ffffff;
+}
+
+body.theme-dark .ds-section-heading {
+  color: #e7c2d3;
+}
+
+@media (max-width: 768px) {
+  .sales-desktop-view {
+    display: none;
+  }
+  .sales-mobile-view {
+    display: flex;
+  }
+  .sales-hero-banner {
+    padding: 16px;
+  }
+  .sales-hero-actions {
+    width: 100%;
+  }
+  .sales-cta-btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .ds-add-product-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ds-add-product-grid > :last-child {
+    grid-column: 1 / -1;
+  }
+  .ds-summary-meta {
+    text-align: left;
+  }
+  .dash-quick-bar > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    font-size: 0.82rem;
+    padding: 9px 12px;
+  }
+}
