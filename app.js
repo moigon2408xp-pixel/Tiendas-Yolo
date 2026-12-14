@@ -17,10 +17,10 @@
 
   // Resuelve rutas de imagen para soportar raíz, subcarpeta assets/ y URLs de Google Drive
   function resolveImgPath(filename) {
-    if (!filename) return 'logo-yolo.png?v=17';
+    if (!filename) return 'logo-yolo.png?v=18';
     if (filename.startsWith('http') || filename.startsWith('data:')) return filename;
     const clean = filename.replace(/^assets\//, '');
-    return (clean === 'logo-yolo.png' || clean === 'logo-yolo.jpeg') ? 'logo-yolo.png?v=17' : clean;
+    return (clean === 'logo-yolo.png' || clean === 'logo-yolo.jpeg') ? 'logo-yolo.png?v=18' : clean;
   }
 
   // Cliente Cloud API (Google Sheets + Google Drive via Apps Script)
@@ -89,9 +89,8 @@
       } catch (e) {}
     }
     if (cloudData.config && typeof cloudData.config === 'object') {
-      if (cloudData.config.cashDiscountPercent !== undefined && !isNaN(Number(cloudData.config.cashDiscountPercent))) {
-        state.config.cashDiscountPercent = Number(cloudData.config.cashDiscountPercent);
-      }
+      // Descuento por pago en divisas desactivado permanentemente a solicitud de la tienda
+      state.config.cashDiscountPercent = 0;
       saveData();
     }
     return true;
@@ -470,7 +469,7 @@
     vipClubActive: true,
     vipMinOrders: 5,
     vipDiscountPercent: 10,
-    cashDiscountPercent: 10,
+    cashDiscountPercent: 0,
     heroBgImage: "hero-banner-shelf.jpg",
     heroBgOpacity: 34
   };
@@ -1123,14 +1122,12 @@
             ` : ''}
 
             <div class="product-price-row">
-              <span class="price-usd">$${priceUSD.toFixed(2)}</span>
+              <div class="price-usd-group">
+                <span class="price-usd">$${priceUSD.toFixed(2)}</span>
+                <span class="price-bcv-tag">BCV</span>
+              </div>
               <span class="price-bs">Bs. ${priceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>
-            ${(cashDiscountPct > 0 && priceUSD > 0) ? `
-              <div class="product-cash-benefit-badge" title="Paga menos usando Dólares en Efectivo o Binance USDT">
-                <span>💵 Efectivo / Binance: <strong>$${(priceUSD * (1 - cashDiscountPct / 100)).toFixed(2)}</strong> (-${cashDiscountPct}%)</span>
-              </div>
-            ` : ''}
 
             <div class="product-card-actions-wrapper">
               <div class="card-qty-stepper">
@@ -1258,16 +1255,10 @@
       vipDiscountUSD = Math.round(subtotalUSD * (vipDiscountPct / 100) * 100) / 100;
     }
 
-    // Descuento por Pago en Divisas (Efectivo $ / Binance USDT)
-    const payMethodSelect = document.getElementById('cart-payment-method');
-    const payMethod = payMethodSelect ? payMethodSelect.value : 'Pago Móvil';
-    const cashDiscountPct = Number(state.config.cashDiscountPercent !== undefined ? state.config.cashDiscountPercent : 10);
-    const isCashBenefit = (payMethod === 'Efectivo $' || payMethod === 'Binance') && cashDiscountPct > 0;
-
-    let cashDiscountUSD = 0;
-    if (isCashBenefit && subtotalUSD > 0) {
-      cashDiscountUSD = Math.round((subtotalUSD - vipDiscountUSD) * (cashDiscountPct / 100) * 100) / 100;
-    }
+    // Descuento por pago en divisas desactivado
+    const cashDiscountPct = 0;
+    const isCashBenefit = false;
+    const cashDiscountUSD = 0;
 
     let deliveryUSD = 0;
     if (subtotalUSD > 0) {
@@ -1457,12 +1448,9 @@
     const payInputMethod = document.getElementById('pay-input-method');
     if (payInputMethod) payInputMethod.value = payMethodCart;
 
-    const cashDiscountPct = Number(state.config.cashDiscountPercent !== undefined ? state.config.cashDiscountPercent : 10);
-    const isCashBenefit = (payMethodCart === 'Efectivo $' || payMethodCart === 'Binance') && cashDiscountPct > 0;
-    let cashDiscountUSD = 0;
-    if (isCashBenefit && subtotalUSD > 0) {
-      cashDiscountUSD = Math.round((subtotalUSD - vipDiscountUSD) * (cashDiscountPct / 100) * 100) / 100;
-    }
+    const cashDiscountPct = 0;
+    const isCashBenefit = false;
+    const cashDiscountUSD = 0;
 
     const totalUSD = Math.max(0, subtotalUSD - vipDiscountUSD - cashDiscountUSD) + deliveryUSD;
     const rate = Number(state.config.rateBCV || 887.30);
@@ -1533,10 +1521,10 @@
     const vipDisc = state.currentPaymentOrder.vipDiscountUSD || 0;
     const del = state.currentPaymentOrder.deliveryUSD || 0;
     const rate = Number(state.config.rateBCV || 887.30);
-    const cashDiscountPct = Number(state.config.cashDiscountPercent !== undefined ? state.config.cashDiscountPercent : 10);
+    const cashDiscountPct = 0;
 
-    const isCashBenefit = (method === 'Efectivo $' || method === 'Binance') && cashDiscountPct > 0;
-    const cashDisc = isCashBenefit ? (Math.round((subtotal - vipDisc) * (cashDiscountPct / 100) * 100) / 100) : 0;
+    const isCashBenefit = false;
+    const cashDisc = 0;
     const totalUSD = Math.max(0, subtotal - vipDisc - cashDisc) + del;
     const totalBs = totalUSD * rate;
 
@@ -2446,6 +2434,16 @@
   }
 
   async function saveEditsToStorage() {
+    // Si el modal de edición de producto está abierto, guardar ese formulario directamente
+    const prodModal = document.getElementById('modal-product-editor');
+    if (prodModal && prodModal.style.display === 'flex') {
+      const form = document.getElementById('form-product-editor');
+      if (form) {
+        await handleProductEditorSave({ preventDefault: () => {} });
+        return;
+      }
+    }
+
     const edits = {};
     document.querySelectorAll('[data-editable="true"]').forEach(el => {
       if (el.id && !el.closest('.product-card')) {
@@ -2472,7 +2470,7 @@
           changed = true;
         }
         if (priceEl) {
-          const parsed = parseFloat(priceEl.textContent.replace(/[^0-9.]/g, ''));
+          const parsed = parseFloat(priceEl.textContent.replace(',', '.').replace(/[^0-9.]/g, ''));
           if (!isNaN(parsed) && parsed > 0 && parsed !== Number(prod.precioUSD)) {
             prod.precioUSD = parsed;
             changed = true;
@@ -2724,9 +2722,15 @@
     const name = document.getElementById('pe-input-name').value.trim();
     const cat = document.getElementById('pe-input-cat').value;
     const sku = document.getElementById('pe-input-sku').value.trim() || generateUniqueProductSKU(cat, state.products);
-    const price = parseFloat(document.getElementById('pe-input-price').value);
-    const cost = parseFloat(document.getElementById('pe-input-cost').value || '0');
-    const stock = parseInt(document.getElementById('pe-input-stock').value || '0');
+    const priceRaw = String(document.getElementById('pe-input-price').value || '').replace(',', '.');
+    const costRaw = String(document.getElementById('pe-input-cost').value || '0').replace(',', '.');
+    const price = parseFloat(priceRaw);
+    const cost = parseFloat(costRaw) || 0;
+    const stock = parseInt(document.getElementById('pe-input-stock').value || '0', 10) || 0;
+    if (!name || isNaN(price)) {
+      showToast("⚠️ Ingresa un nombre y precio válidos.", "error");
+      return;
+    }
     const desc = document.getElementById('pe-input-desc').value.trim();
     const img = document.getElementById('pe-input-img').value.trim() || 'logo-yolo.png';
 
