@@ -1222,6 +1222,13 @@ body.theme-dark .product-image-container {
   justify-content: space-between;
 }
 
+.price-usd-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
 .price-usd,
 .product-price-row .price-usd {
   font-size: 1.35rem;
@@ -1230,9 +1237,21 @@ body.theme-dark .product-image-container {
   letter-spacing: -0.01em;
 }
 
+.price-bcv-tag {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--ty-primary-dark);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 body.theme-dark .price-usd,
 body.theme-dark .product-price-row .price-usd {
   color: var(--ty-rose-gold-light);
+}
+
+body.theme-dark .price-bcv-tag {
+  color: var(--ty-pastel-light);
 }
 
 .price-bs,
@@ -1815,7 +1834,7 @@ body.theme-dark .styled-table th {
   background-color: rgba(20, 5, 13, 0.65);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  z-index: 1000;
+  z-index: 10100;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2516,7 +2535,7 @@ body.theme-dark .card-heading {
   position: fixed;
   bottom: 24px;
   right: 24px;
-  z-index: 2000;
+  z-index: 10200;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3063,8 +3082,12 @@ html.theme-dark .bank-pill-card[data-bank-card="binance"] em {
   }
 
   .price-usd {
-    font-size: 1.05rem;
+    font-size: 1.08rem;
     font-weight: 800;
+  }
+
+  .price-bcv-tag {
+    font-size: 0.72rem;
   }
 
   .price-bs {
@@ -3105,8 +3128,11 @@ html.theme-dark .bank-pill-card[data-bank-card="binance"] em {
     right: 10px !important;
     transform: none !important;
     width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+    overflow-x: auto !important;
     padding: 6px 10px !important;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 6px !important;
   }
 
   .editor-action-btn {
@@ -3495,7 +3521,7 @@ body.theme-dark .footer-col-title {
   display: flex;
   align-items: center;
   gap: 10px;
-  z-index: 10001;
+  z-index: 1050;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   animation: slideUpBar 0.3s ease-out;
 }
