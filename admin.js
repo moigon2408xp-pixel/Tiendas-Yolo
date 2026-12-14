@@ -22,8 +22,83 @@
     finances: [],
     clients: [],
     config: {},
-    isSyncing: false
+    isSyncing: false,
+    salesPeriod: 'today',
+    salesChannel: 'all',
+    salesShowVoided: false,
+    salesCustomFrom: '',
+    salesCustomTo: '',
+    salesSearch: '',
+    financeDatePeriod: 'today'
   };
+
+  // ============================================================================
+  // UTILIDADES DE FECHA LOCAL (VENEZUELA UTC-4) Y NORMALIZACIÓN DE CUENTAS
+  // ============================================================================
+  function getLocalDateISO(d = new Date()) {
+    const dt = d instanceof Date ? d : new Date(d);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseLocalDate(dateStr) {
+    if (!dateStr) return null;
+    if (dateStr instanceof Date && !isNaN(dateStr.getTime())) {
+      return new Date(dateStr.getFullYear(), dateStr.getMonth(), dateStr.getDate());
+    }
+    const str = String(dateStr).trim();
+    const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoDateOnly) {
+      return new Date(Number(isoDateOnly[1]), Number(isoDateOnly[2]) - 1, Number(isoDateOnly[3]));
+    }
+    const veDate = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (veDate) {
+      return new Date(Number(veDate[3]), Number(veDate[2]) - 1, Number(veDate[1]));
+    }
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    }
+    return null;
+  }
+
+  function formatDateVE(dateStr) {
+    const d = parseLocalDate(dateStr);
+    if (!d) return String(dateStr || '-');
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  }
+
+  function normalizePaymentAccount(raw) {
+    const s = String(raw || '').toLowerCase();
+    if (s.includes('pago') || s.includes('móvil') || s.includes('movil') || s.includes('banesco') || s.includes('bs') || s.includes('transf')) {
+      return 'Pago Móvil';
+    }
+    if (s.includes('efectivo') || s.includes('cash') || s.includes('divisa')) {
+      return 'Efectivo $';
+    }
+    if (s.includes('binance') || s.includes('usdt') || s.includes('cripto')) {
+      return 'Binance';
+    }
+    if (s.includes('zelle')) {
+      return 'Zelle';
+    }
+    return raw ? String(raw).trim() : 'Pago Móvil';
+  }
+
+  function formatBsVE(val) {
+    return `Bs. ${Number(val || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function escapeHtmlAdmin(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   // ============================================================================
   // CÓDIGOS SKU ÚNICOS E IRREPETIBLES POR PRODUCTO
@@ -335,15 +410,195 @@
     reader.readAsDataURL(file);
   }
 
+  function parseItemsSummaryFromSheet(itemsText) {
+    if (Array.isArray(itemsText)) return itemsText;
+    const raw = String(itemsText || '').trim();
+    if (!raw) return [];
+    return raw.split(/\s*;\s*/).map(chunk => {
+      const m = chunk.match(/^(\d+)\s*x\s+(.+?)(?:\s*\(\$(\d+(?:\.\d+)?)\))?$/i);
+      if (m) {
+        const qty = Number(m[1]) || 1;
+        const nombre = m[2].trim();
+        const precio = m[3] ? Number(m[3]) : 0;
+        const prodMatch = (state.products || []).find(p => p.nombre && nombre.toLowerCase().includes(p.nombre.toLowerCase()));
+        const costo = prodMatch ? Number(prodMatch.costoUSD || 0) : 0;
+        return {
+          id: prodMatch ? prodMatch.id : null,
+          nombre,
+          qty,
+          quantity: qty,
+          precio,
+          precioUSD: precio,
+          costo,
+          total: precio * qty
+        };
+      }
+      return { id: null, nombre: chunk, qty: 1, quantity: 1, precio: 0, precioUSD: 0, costo: 0, total: 0 };
+    }).filter(i => i.nombre);
+  }
+
+  function normalizeSheetOrder(r) {
+    if (!r) return null;
+    if (r.id && r.cliente !== undefined && Array.isArray(r.items)) return r;
+    const id = String(r.ID_Pedido || r.id || '').trim();
+    if (!id) return null;
+    const modalidad = String(r.Modalidad_Entrega || r.tipoEntrega || r.modalidadEntrega || '').trim();
+    const notas = String(r.Notas || r.notas || '').trim();
+    const isDirect = id.startsWith('VTA-') || id.startsWith('TY-POS-') ||
+      modalidad.toLowerCase().includes('venta directa') ||
+      modalidad.toLowerCase().includes('mostrador') ||
+      notas.toLowerCase().includes('venta directa');
+
+    let canal = r.canalVenta || '';
+    if (!canal && isDirect) {
+      const mCanal = (modalidad + ' ' + notas).match(/Canal:\s*([^|\]]+)/i);
+      if (mCanal) canal = mCanal[1].trim();
+      else if (modalidad.toLowerCase().includes('whatsapp')) canal = 'WhatsApp';
+      else if (modalidad.toLowerCase().includes('tel')) canal = 'Teléfono';
+      else if (modalidad.toLowerCase().includes('instagram')) canal = 'Instagram';
+      else canal = 'Presencial';
+    } else if (!canal) {
+      canal = 'Tienda Web';
+    }
+
+    const items = Array.isArray(r.items) ? r.items : parseItemsSummaryFromSheet(r.Items_Detalle || r.itemsResumen || '');
+    const totalUSD = Number(r.Total_USD !== undefined ? r.Total_USD : (r.totalUSD || 0));
+    const subtotalUSD = Number(r.Subtotal_USD !== undefined ? r.Subtotal_USD : (r.subtotalUSD || totalUSD));
+    const totalBs = Number(r.Total_Bs !== undefined ? r.Total_Bs : (r.totalBs || (totalUSD * Number(state.config.rateBCV || 887.30))));
+    const fechaRaw = r.Fecha || r.fecha || '';
+    const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
+    const costoTotalUSD = items.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || it.quantity || 1)), 0);
+
+    return {
+      id,
+      fecha: fechaIso,
+      cliente: String(r.Cliente || r.cliente || 'Clienta').trim(),
+      telefono: String(r.Telefono || r.telefono || '').trim(),
+      salon: String(r.Salon_Negocio || r.salon || '').trim(),
+      tipoEntrega: modalidad || (isDirect ? `Venta Directa (${canal})` : 'Delivery'),
+      direccion: String(r.Direccion || r.direccion || '').trim(),
+      deliveryCoords: String(r.Coordenadas_GPS || r.deliveryCoords || '').trim(),
+      metodoPago: normalizePaymentAccount(r.Metodo_Pago || r.metodoPago || 'Pago Móvil'),
+      referenciaPago: String(r.Referencia_Pago || r.referenciaPago || '').trim(),
+      subtotalUSD,
+      descuentoUSD: Number(r.Descuento_USD || r.descuentoUSD || 0),
+      costoDeliveryUSD: Number(r.Delivery_USD || r.costoDeliveryUSD || 0),
+      totalUSD,
+      totalBs,
+      costoTotalUSD,
+      gananciaEstUSD: Math.max(0, totalUSD - costoTotalUSD),
+      estado: String(r.Estado || r.estado || 'Confirmado').trim(),
+      notas,
+      origen: isDirect ? 'directa' : 'web',
+      canalVenta: canal,
+      items
+    };
+  }
+
+  function normalizeSheetFinance(r) {
+    if (!r) return null;
+    if (r.id && r.cuentaMetodo !== undefined && r.montoUSD !== undefined) return r;
+    const id = String(r.ID_Movimiento || r.id || '').trim();
+    if (!id) return null;
+    const fechaRaw = r.Fecha || r.fecha || '';
+    const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
+    const acct = normalizePaymentAccount(r.Cuenta || r.cuentaMetodo || r.cuenta || 'Pago Móvil');
+    const montoUSD = Number(r.Monto_USD !== undefined ? r.Monto_USD : (r.montoUSD || 0));
+    const rate = Number(r.Tasa_BCV || r.tasaBCV || state.config.rateBCV || 887.30);
+    const montoBs = Number(r.Monto_Bs !== undefined ? r.Monto_Bs : (r.montoBs || (montoUSD * rate)));
+    const clienteNom = String(r.Cliente || r.clienteNombre || r.cliente || '').trim();
+    return {
+      id,
+      fecha: fechaIso,
+      tipo: String(r.Tipo || r.tipo || 'Ingreso').trim(),
+      categoria: String(r.Categoria || r.categoria || 'Venta Insumos').trim(),
+      descripcion: String(r.Descripcion || r.descripcion || '').trim(),
+      cuentaMetodo: acct,
+      cuenta: acct,
+      montoUSD,
+      montoBs,
+      tasaBCV: rate,
+      idReferencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
+      referencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
+      clienteNombre: clienteNom || null,
+      cliente: clienteNom || ''
+    };
+  }
+
+  function normalizeSheetClient(r) {
+    if (!r) return null;
+    if (r.id && r.nombre !== undefined && r.salonNegocio !== undefined) return r;
+    const nombre = String(r.Nombre || r.nombre || '').trim();
+    const telefono = String(r.Telefono || r.telefono || '').trim();
+    if (!nombre && !telefono) return null;
+    return {
+      id: String(r.ID_Cliente || r.id || ('CLI-' + Date.now())).trim(),
+      nombre: nombre || 'Clienta',
+      telefono,
+      instagram: String(r.Instagram || r.instagram || '').trim(),
+      salonNegocio: String(r.Salon_Negocio || r.salonNegocio || '').trim(),
+      zonaMaracaibo: String(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo').trim(),
+      totalPedidos: Number(r.Total_Pedidos || r.totalPedidos || 1),
+      totalCompradoUSD: Number(r.Total_Comprado_USD || r.totalCompradoUSD || 0),
+      nivelFidelidad: String(r.Nivel_Fidelidad || r.nivelFidelidad || 'Manicurista').trim(),
+      notas: String(r.Notas || r.notas || '').trim()
+    };
+  }
+
+  function mergeRecordsById(localArr, cloudArr, keyFn = (x) => x.id) {
+    const map = new Map();
+    (localArr || []).forEach(item => {
+      const k = keyFn(item);
+      if (k) map.set(k, item);
+    });
+    (cloudArr || []).forEach(item => {
+      const k = keyFn(item);
+      if (!k) return;
+      const existing = map.get(k);
+      if (existing) {
+        // Preservar campos locales enriquecidos (como items con IDs/costos exactos o voucher)
+        map.set(k, Object.assign({}, item, {
+          items: (Array.isArray(existing.items) && existing.items.length > 0 && existing.items.some(i => i.id)) ? existing.items : item.items,
+          voucherImg: existing.voucherImg || item.voucherImg || null,
+          costoTotalUSD: existing.costoTotalUSD !== undefined ? existing.costoTotalUSD : item.costoTotalUSD,
+          gananciaEstUSD: existing.gananciaEstUSD !== undefined ? existing.gananciaEstUSD : item.gananciaEstUSD,
+          origen: existing.origen || item.origen,
+          canalVenta: existing.canalVenta || item.canalVenta,
+          hora: existing.hora || item.hora
+        }));
+      } else {
+        map.set(k, item);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const da = parseLocalDate(a.fecha)?.getTime() || 0;
+      const db = parseLocalDate(b.fecha)?.getTime() || 0;
+      if (db !== da) return db - da;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+  }
+
   async function syncCatalogFromCloudAdmin(silent = true) {
     const res = await syncWithSheets('get_all_data');
     if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
       if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
         state.products = res.data.inventario.map(normalizeSheetProduct).filter(Boolean);
       }
+      if (Array.isArray(res.data.pedidos) && res.data.pedidos.length > 0) {
+        const cloudOrders = res.data.pedidos.map(normalizeSheetOrder).filter(Boolean);
+        state.orders = mergeRecordsById(state.orders, cloudOrders, o => o.id);
+      }
+      if (Array.isArray(res.data.finanzas) && res.data.finanzas.length > 0) {
+        const cloudFin = res.data.finanzas.map(normalizeSheetFinance).filter(Boolean);
+        state.finances = mergeRecordsById(state.finances, cloudFin, f => f.id);
+      }
+      if (Array.isArray(res.data.clientes) && res.data.clientes.length > 0) {
+        const cloudClients = res.data.clientes.map(normalizeSheetClient).filter(Boolean);
+        state.clients = mergeRecordsById(state.clients, cloudClients, c => (c.telefono || c.id || c.nombre).replace(/\D/g, '') || c.id);
+      }
       saveState();
       renderAllAdminModules();
-      if (!silent) showToast('☁️ Catálogo sincronizado desde Google Sheets + Drive.', 'success');
+      if (!silent) showToast('☁️ Inventario, ventas, caja y clientas sincronizados desde la nube.', 'success');
       return true;
     }
     return false;
@@ -352,14 +607,14 @@
   // ============================================================================
   // SINCRONIZACIÓN PERMANENTE CON GOOGLE SHEETS
   // ============================================================================
-  async function syncWithSheets(action, payload = null) {
+  async function syncWithSheets(action, payload = null, silent = false) {
     const apiUrl = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
     if (!apiUrl || !apiUrl.startsWith('http')) {
       return { success: false, offline: true, message: "URL de Google Apps Script no configurada." };
     }
 
     state.isSyncing = true;
-    if (action !== 'get_all_data') {
+    if (!silent && action !== 'get_all_data') {
       showToast("Sincronizando con Google Sheets...", "info");
     }
 
@@ -378,12 +633,12 @@
       state.isSyncing = false;
 
       if (json.success) {
-        if (action !== 'get_all_data' && action !== 'upload_photo') {
+        if (!silent && action !== 'get_all_data' && action !== 'upload_photo') {
           showToast("¡Sincronizado con la nube exitosamente!", "success");
         }
         return { success: true, data: json.data };
       } else {
-        if (action !== 'get_all_data') {
+        if (!silent && action !== 'get_all_data') {
           showToast("Respuesta de Sheets: " + (json.error || "Operación procesada"), "info");
         }
         return { success: false, error: json.error };
@@ -400,6 +655,7 @@
   // ============================================================================
   function renderAllAdminModules() {
     renderAdminDashboard();
+    renderSalesModule();
     renderAdminOrders();
     renderAdminQuotes();
     renderFinancesTable();
@@ -408,36 +664,72 @@
     loadSettingsInputs();
   }
 
+  function isSaleVoided(o) {
+    const st = String(o && o.estado || '').toLowerCase();
+    return st === 'cancelado' || st === 'anulada' || st === 'anulado' || !!o.anulada;
+  }
+
+  function isSaleEffective(o) {
+    if (!o || isSaleVoided(o)) return false;
+    if (o.origen === 'directa') return true;
+    const st = String(o.estado || '').toLowerCase();
+    return st !== 'pendiente';
+  }
+
+  function computeSaleCostUSD(sale) {
+    if (typeof sale.costoTotalUSD === 'number' && !isNaN(sale.costoTotalUSD) && sale.costoTotalUSD > 0) {
+      return sale.costoTotalUSD;
+    }
+    return (sale.items || []).reduce((sum, it) => {
+      const qty = Number(it.qty || it.quantity || 1);
+      let unitCost = Number(it.costo || it.costoUSD || 0);
+      if (!unitCost && it.id) {
+        const prod = (state.products || []).find(p => p.id === it.id);
+        if (prod) unitCost = Number(prod.costoUSD || 0);
+      }
+      return sum + (unitCost * qty);
+    }, 0);
+  }
+
   // DASHBOARD GENERAL
   function renderAdminDashboard() {
     const rate = Number(state.config.rateBCV || 887.30);
 
-    const totalSalesUSD = state.orders
-      .filter(o => o.estado !== 'Cancelado')
-      .reduce((sum, o) => sum + Number(o.totalUSD || 0), 0);
+    const effectiveSales = (state.orders || []).filter(isSaleEffective);
+    const salesFromOrdersUSD = effectiveSales.reduce((sum, o) => sum + Number(o.totalUSD || 0), 0);
 
-    const totalSalesBs = totalSalesUSD * rate;
-
-    const totalCosts = state.finances
-      .filter(f => f.tipo === 'Costo')
+    // Sumar ingresos manuales independientes en Libro Diario (no vinculados a un pedido/venta ya contado)
+    const linkedSaleIds = new Set(effectiveSales.map(o => o.id));
+    const standaloneIncomeUSD = (state.finances || [])
+      .filter(f => f.tipo === 'Ingreso' && !linkedSaleIds.has(f.saleId) && !linkedSaleIds.has(f.idReferencia))
       .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
 
-    const totalExpenses = state.finances
-      .filter(f => f.tipo === 'Gasto')
+    const totalSalesUSD = salesFromOrdersUSD + standaloneIncomeUSD;
+    const totalSalesBs = totalSalesUSD * rate;
+
+    const salesCogsUSD = effectiveSales.reduce((sum, o) => sum + computeSaleCostUSD(o), 0);
+    const manualCostsUSD = (state.finances || [])
+      .filter(f => f.tipo === 'Costo')
+      .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
+    const totalCosts = Math.max(salesCogsUSD, manualCostsUSD);
+
+    const totalExpenses = (state.finances || [])
+      .filter(f => f.tipo === 'Gasto' || f.tipo === 'Fiscal')
       .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
 
     const netProfitUSD = totalSalesUSD - (totalCosts + totalExpenses);
     const profitMargin = totalSalesUSD > 0 ? ((netProfitUSD / totalSalesUSD) * 100).toFixed(1) : 0;
 
-    const activeOrders = state.orders.filter(o => o.estado !== 'Entregado' && o.estado !== 'Cancelado').length;
-    const deliveredOrders = state.orders.filter(o => o.estado === 'Entregado').length;
+    const webOrders = (state.orders || []).filter(o => o.origen !== 'directa');
+    const activeOrders = webOrders.filter(o => !isSaleVoided(o) && o.estado !== 'Entregado').length;
+    const deliveredOrders = effectiveSales.length;
     const lowStockCount = state.products.filter(p => p.stockActual <= (p.stockMinimo || 5)).length;
 
     // Actualizar KPIs del Dashboard
     const salesUsdEl = document.getElementById('kpi-total-sales-usd');
     if (salesUsdEl) salesUsdEl.textContent = `$${totalSalesUSD.toFixed(2)}`;
     const salesBsEl = document.getElementById('kpi-total-sales-bs');
-    if (salesBsEl) salesBsEl.textContent = `Bs. ${totalSalesBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (salesBsEl) salesBsEl.textContent = formatBsVE(totalSalesBs);
     const profitUsdEl = document.getElementById('kpi-net-profit-usd');
     if (profitUsdEl) profitUsdEl.textContent = `$${netProfitUSD.toFixed(2)}`;
     const marginEl = document.getElementById('kpi-profit-margin');
@@ -446,7 +738,7 @@
     const activeCountEl = document.getElementById('kpi-active-orders-count');
     if (activeCountEl) activeCountEl.textContent = activeOrders;
     const deliveredCountEl = document.getElementById('kpi-orders-delivered-count');
-    if (deliveredCountEl) deliveredCountEl.textContent = `${deliveredOrders} entregados con éxito`;
+    if (deliveredCountEl) deliveredCountEl.textContent = `${deliveredOrders} ventas efectivas`;
     const lowStockEl = document.getElementById('kpi-low-stock-count');
     if (lowStockEl) lowStockEl.textContent = lowStockCount;
 
@@ -466,17 +758,18 @@
 
     const rate = Number(state.config.rateBCV || 887.30);
     const accounts = [
-      { name: '💵 Efectivo $', key: 'Efectivo $' },
       { name: '📲 Pago Móvil (Bs)', key: 'Pago Móvil' },
-      { name: '🟡 Binance Pay ($)', key: 'Binance' }
+      { name: '💵 Efectivo $', key: 'Efectivo $' },
+      { name: '🟡 Binance Pay ($)', key: 'Binance' },
+      { name: '🏦 Zelle ($)', key: 'Zelle' }
     ];
 
     container.innerHTML = accounts.map(acc => {
-      const balanceUSD = state.finances
-        .filter(f => f.cuentaMetodo === acc.key)
+      const balanceUSD = (state.finances || [])
+        .filter(f => normalizePaymentAccount(f.cuentaMetodo || f.cuenta) === acc.key)
         .reduce((sum, f) => {
           if (f.tipo === 'Ingreso') return sum + Number(f.montoUSD || 0);
-          if (f.tipo === 'Gasto' || f.tipo === 'Costo' || f.tipo === 'Retiro') return sum - Number(f.montoUSD || 0);
+          if (f.tipo === 'Gasto' || f.tipo === 'Costo' || f.tipo === 'Fiscal' || f.tipo === 'Retiro') return sum - Number(f.montoUSD || 0);
           return sum;
         }, 0);
 
@@ -486,7 +779,7 @@
         <div class="account-card-mini">
           <h5 class="account-name">${acc.name}</h5>
           <span class="account-bal-usd">$${balanceUSD.toFixed(2)}</span>
-          <span class="account-bal-bs">Bs. ${balanceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          <span class="account-bal-bs">${formatBsVE(balanceBs)}</span>
         </div>
       `;
     }).join('');
@@ -704,6 +997,7 @@
           order.estado = newStatus;
           saveState();
           renderAdminDashboard();
+          renderSalesModule();
           renderAdminOrders(filterStatus);
           showToast(`Pedido #${orderId} actualizado a "${newStatus}"`, "success");
 
@@ -831,47 +1125,42 @@
     });
   }
 
-  // Filtro de fechas contables
-  function matchesFinancePeriod(dateStr, period) {
+  // Filtro de fechas contables (100% hora local Venezuela — sin desfase UTC)
+  function matchesDatePeriod(dateStr, period, customFrom = '', customTo = '') {
     if (!period || period === 'all') return true;
-    if (!dateStr) return true;
+    const d = parseLocalDate(dateStr);
+    if (!d) return true;
     const now = new Date();
-    let d;
-    if (dateStr.includes('/')) {
-      const parts = dateStr.split('/');
-      d = new Date(parts[2], parts[1] - 1, parts[0]);
-    } else {
-      d = new Date(dateStr);
-    }
-    if (isNaN(d.getTime())) return true;
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
     if (period === 'today') {
-      return d.toDateString() === now.toDateString();
+      return d.getTime() === todayStart.getTime();
     } else if (period === 'week') {
-      // Semana contable en curso: de lunes a domingo
       const day = now.getDay();
       const diffToMon = (day === 0 ? -6 : 1) - day;
       const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
-      monday.setHours(0, 0, 0, 0);
-      const sunday = new Date(monday);
-      sunday.setDate(monday.getDate() + 6);
-      sunday.setHours(23, 59, 59, 999);
+      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
       return d >= monday && d <= sunday;
     } else if (period === 'month') {
       return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
     } else if (period === 'year') {
       return d.getFullYear() === now.getFullYear();
     } else if (period === 'custom') {
-      if (state.financeCustomFrom && state.financeCustomTo) {
-        const from = new Date(state.financeCustomFrom);
-        from.setHours(0, 0, 0, 0);
-        const to = new Date(state.financeCustomTo);
-        to.setHours(23, 59, 59, 999);
-        return d >= from && d <= to;
+      if (customFrom && customTo) {
+        const from = parseLocalDate(customFrom);
+        const to = parseLocalDate(customTo);
+        if (from && to) {
+          to.setHours(23, 59, 59, 999);
+          return d >= from && d <= to;
+        }
       }
       return true;
     }
     return true;
+  }
+
+  function matchesFinancePeriod(dateStr, period) {
+    return matchesDatePeriod(dateStr, period, state.financeCustomFrom, state.financeCustomTo);
   }
 
   // FINANZAS MULTIDIVISA & LIBRO DIARIO
@@ -883,28 +1172,30 @@
 
     // Período contable seleccionado
     const period = state.financeDatePeriod || 'today';
-    const periodFinances = state.finances.filter(f => matchesFinancePeriod(f.fecha, period));
+    const periodFinances = (state.finances || []).filter(f => matchesFinancePeriod(f.fecha, period));
+
+    const calcAccountBalance = (accKey) => periodFinances
+      .filter(f => normalizePaymentAccount(f.cuentaMetodo || f.cuenta) === accKey)
+      .reduce((s, f) => f.tipo === 'Ingreso' ? s + Number(f.montoUSD || 0) : s - Number(f.montoUSD || 0), 0);
 
     // Balances Multi-divisa en el período
-    const pmEntries = periodFinances.filter(f => f.cuentaMetodo === 'Pago Móvil');
-    const pmUSD = pmEntries.reduce((s, f) => f.tipo === 'Ingreso' ? s + Number(f.montoUSD || 0) : s - Number(f.montoUSD || 0), 0);
+    const pmUSD = calcAccountBalance('Pago Móvil');
     const pmBs = pmUSD * rate;
-
-    const cashEntries = periodFinances.filter(f => f.cuentaMetodo === 'Efectivo $');
-    const cashUSD = cashEntries.reduce((s, f) => f.tipo === 'Ingreso' ? s + Number(f.montoUSD || 0) : s - Number(f.montoUSD || 0), 0);
-
-    const binanceEntries = periodFinances.filter(f => f.cuentaMetodo === 'Binance');
-    const binanceUSD = binanceEntries.reduce((s, f) => f.tipo === 'Ingreso' ? s + Number(f.montoUSD || 0) : s - Number(f.montoUSD || 0), 0);
+    const cashUSD = calcAccountBalance('Efectivo $');
+    const binanceUSD = calcAccountBalance('Binance');
+    const zelleUSD = calcAccountBalance('Zelle');
 
     const curPmUsdEl = document.getElementById('cur-pm-usd');
     if (curPmUsdEl) curPmUsdEl.textContent = `$${pmUSD.toFixed(2)}`;
     const curPmBsEl = document.getElementById('cur-pm-bs');
-    if (curPmBsEl) curPmBsEl.textContent = `Bs. ${pmBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (curPmBsEl) curPmBsEl.textContent = formatBsVE(pmBs);
 
     const curCashUsdEl = document.getElementById('cur-cash-usd');
     if (curCashUsdEl) curCashUsdEl.textContent = `$${cashUSD.toFixed(2)}`;
     const curBinanceUsdEl = document.getElementById('cur-binance-usd');
     if (curBinanceUsdEl) curBinanceUsdEl.textContent = `$${binanceUSD.toFixed(2)}`;
+    const curZelleUsdEl = document.getElementById('cur-zelle-usd');
+    if (curZelleUsdEl) curZelleUsdEl.textContent = `$${zelleUSD.toFixed(2)}`;
 
     // Resumen de Ganancias y Margen en el período
     const totalIn = periodFinances.filter(f => f.tipo === 'Ingreso').reduce((s, f) => s + Number(f.montoUSD || 0), 0);
@@ -956,16 +1247,23 @@
       if (f.tipo === 'Fiscal') { typeBadge = '🟣 Gasto Fiscal'; typeColor = '#8b5cf6'; }
       if (f.tipo === 'Retiro') { typeBadge = '🔵 Retiro Utilidad'; typeColor = '#3b82f6'; }
 
+      const clientTag = (f.clienteNombre || f.cliente)
+        ? `<div style="font-size:0.74rem; color:var(--ty-primary); font-weight:700; margin-top:2px;">👤 ${escapeHtmlAdmin(f.clienteNombre || f.cliente)}</div>`
+        : '';
+      const refTag = (f.idReferencia || f.referencia)
+        ? `<div style="font-size:0.72rem; color:var(--text-muted);">Ref: ${escapeHtmlAdmin(f.idReferencia || f.referencia)}</div>`
+        : '';
+
       return `
         <tr>
-          <td>${f.fecha}</td>
-          <td><span class="order-id-badge" style="font-size:0.75rem;">${f.id}</span></td>
-          <td><strong style="color:${typeColor};">${typeBadge}</strong></td>
-          <td>${f.categoria}</td>
-          <td>${f.descripcion}</td>
-          <td>${f.cuentaMetodo}</td>
-          <td><strong style="color:${typeColor};">$${Number(f.montoUSD).toFixed(2)}</strong></td>
-          <td>Bs. ${Number(f.montoBs || (f.montoUSD * rate)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td style="white-space:nowrap;">${formatDateVE(f.fecha)}</td>
+          <td><span class="order-id-badge" style="font-size:0.75rem;">${escapeHtmlAdmin(f.id)}</span></td>
+          <td style="white-space:nowrap;"><strong style="color:${typeColor};">${typeBadge}</strong></td>
+          <td>${escapeHtmlAdmin(f.categoria)}</td>
+          <td>${escapeHtmlAdmin(f.descripcion)}${clientTag}${refTag}</td>
+          <td style="white-space:nowrap;">${escapeHtmlAdmin(normalizePaymentAccount(f.cuentaMetodo || f.cuenta))}</td>
+          <td style="white-space:nowrap;"><strong style="color:${typeColor};">$${Number(f.montoUSD).toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;">${formatBsVE(Number(f.montoBs || (f.montoUSD * rate)))}</td>
           <td>
             <button class="btn-micro" data-action="delete-finance" data-id="${f.id}" title="Eliminar registro">🗑️</button>
           </td>
@@ -1289,49 +1587,60 @@
     });
   }
 
-  // COTIZACIÓN FORMAL EN MODAL
+  // COTIZACIÓN FORMAL / NOTA DE VENTA EN MODAL
   function showQuoteModal(quoteData = null) {
     const modal = document.getElementById('modal-quote-viewer');
     if (!modal) return;
 
+    const isReceipt = !!(quoteData && quoteData.isSaleReceipt);
+    const titleEl = modal.querySelector('.modal-title');
+    if (titleEl) {
+      titleEl.textContent = isReceipt ? '🧾 Nota de Venta / Comprobante — Tiendas Yolo' : '📄 Cotización Formal — Tiendas Yolo';
+    }
+
     const rate = Number(state.config.rateBCV || 887.30);
     const quoteId = quoteData ? quoteData.id : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
-    const dateStr = quoteData ? quoteData.fecha : new Date().toLocaleDateString('es-VE');
+    const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
     const clientName = quoteData ? quoteData.cliente : "Academia de Uñas";
-    const clientPhone = quoteData ? quoteData.telefono : "0414-6553430";
-    const clientSalon = quoteData ? (quoteData.salonAcademia || "Studio") : "Salón VIP";
-    const subtotalUSD = quoteData ? Number(quoteData.subtotalUSD || quoteData.totalUSD || 0) : 0;
+    const clientPhone = quoteData ? (quoteData.telefono || '-') : "0414-6553430";
+    const clientSalon = quoteData ? (quoteData.salonAcademia || quoteData.salon || "Cliente Tiendas Yolo") : "Salón VIP";
+    const subtotalUSD = quoteData ? Number(quoteData.totalUSD || quoteData.subtotalUSD || 0) : 0;
     const items = quoteData ? quoteData.items : [];
     const grandTotalBs = subtotalUSD * rate;
 
     document.getElementById('print-quote-id').textContent = quoteId;
     document.getElementById('print-quote-date').textContent = dateStr;
-    document.getElementById('print-quote-validity').textContent = "7 días hábiles";
+    document.getElementById('print-quote-validity').textContent = isReceipt
+      ? `Pagado (${quoteData.metodoPago || 'Efectivo'}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
+      : "7 días hábiles";
     document.getElementById('print-quote-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
     document.getElementById('print-client-name').textContent = clientName;
     document.getElementById('print-client-phone').textContent = clientPhone;
     document.getElementById('print-client-salon').textContent = clientSalon;
-    document.getElementById('print-client-address').textContent = "Maracaibo, Zulia";
+    document.getElementById('print-client-address').textContent = (quoteData && quoteData.direccion) || "Maracaibo, Zulia";
 
     const tbody = document.getElementById('print-quote-items-body');
     tbody.innerHTML = (items || []).map(it => {
-      const totalUSD = it.total || (it.qty * it.precio);
+      const qty = Number(it.qty || it.quantity || 1);
+      const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
       const totalBs = totalUSD * rate;
+      const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
       return `
         <tr>
-          <td>${it.qty}</td>
-          <td><strong>${it.nombre}</strong></td>
-          <td>$${Number(it.precio).toFixed(2)}</td>
-          <td>$${Number(totalUSD).toFixed(2)}</td>
-          <td>Bs. ${Number(totalBs).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>${qty}</td>
+          <td><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
+          <td>$${unitPrice.toFixed(2)}</td>
+          <td>$${totalUSD.toFixed(2)}</td>
+          <td>${formatBsVE(totalBs)}</td>
         </tr>
       `;
     }).join('');
 
     document.getElementById('print-quote-subtotal-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
-    document.getElementById('print-quote-subtotal-bs').textContent = `Bs. ${grandTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(grandTotalBs);
     document.getElementById('print-quote-grand-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
-    document.getElementById('print-quote-grand-bs').textContent = `Bs. ${grandTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandTotalBs);
 
     modal.style.display = 'flex';
   }
@@ -1344,29 +1653,32 @@
     if (!modal) return;
 
     const rate = Number(state.config.rateBCV || 887.30);
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateISO();
     const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
 
-    // Filtrar movimientos de hoy (o todos si hoy no hay para prueba)
-    let todaysMovements = state.finances.filter(f => f.fecha === today);
+    // Filtrar movimientos de hoy en hora local Venezuela (o consolidado si hoy no hay)
+    let todaysMovements = (state.finances || []).filter(f => matchesDatePeriod(f.fecha, 'today'));
     if (todaysMovements.length === 0) {
-      todaysMovements = state.finances; // Muestra el consolidado disponible
+      todaysMovements = state.finances || [];
     }
 
     let cashUSD = 0;
     let pmUSD = 0;
     let binanceUSD = 0;
+    let zelleUSD = 0;
     let totalSales = 0;
     let totalExpenses = 0;
 
     todaysMovements.forEach(m => {
       const amt = Number(m.montoUSD || 0);
+      const acc = normalizePaymentAccount(m.cuentaMetodo || m.cuenta);
       if (m.tipo === 'Ingreso') {
         totalSales += amt;
-        if (m.cuentaMetodo === 'Efectivo $') cashUSD += amt;
-        else if (m.cuentaMetodo === 'Pago Móvil') pmUSD += amt;
-        else if (m.cuentaMetodo === 'Binance') binanceUSD += amt;
-      } else if (m.tipo === 'Gasto' || m.tipo === 'Costo' || m.tipo === 'Retiro') {
+        if (acc === 'Efectivo $') cashUSD += amt;
+        else if (acc === 'Pago Móvil') pmUSD += amt;
+        else if (acc === 'Binance') binanceUSD += amt;
+        else if (acc === 'Zelle') zelleUSD += amt;
+      } else if (m.tipo === 'Gasto' || m.tipo === 'Costo' || m.tipo === 'Fiscal' || m.tipo === 'Retiro') {
         totalExpenses += amt;
       }
     });
@@ -1375,136 +1687,849 @@
     const netBalanceBs = netBalanceUSD * rate;
     const pmBs = pmUSD * rate;
 
-    document.getElementById('rz-date').textContent = new Date().toLocaleDateString('es-VE');
+    document.getElementById('rz-date').textContent = formatDateVE(today);
     document.getElementById('rz-time').textContent = nowTime;
     document.getElementById('rz-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
     document.getElementById('rz-cash-usd').textContent = `$${cashUSD.toFixed(2)}`;
-    document.getElementById('rz-pm-bs').textContent = `Bs. ${pmBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('rz-pm-bs').textContent = formatBsVE(pmBs);
     document.getElementById('rz-pm-usd').textContent = `$${pmUSD.toFixed(2)}`;
     const rzBinanceEl = document.getElementById('rz-binance-usd');
     if (rzBinanceEl) rzBinanceEl.textContent = `$${binanceUSD.toFixed(2)}`;
+    const rzZelleEl = document.getElementById('rz-zelle-usd');
+    if (rzZelleEl) rzZelleEl.textContent = `$${zelleUSD.toFixed(2)}`;
     document.getElementById('rz-total-sales').textContent = `$${totalSales.toFixed(2)}`;
     document.getElementById('rz-total-expenses').textContent = `$${totalExpenses.toFixed(2)}`;
     document.getElementById('rz-net-balance').textContent = `$${netBalanceUSD.toFixed(2)}`;
-    document.getElementById('rz-net-bs').textContent = `Bs. ${netBalanceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('rz-net-bs').textContent = formatBsVE(netBalanceBs);
 
     modal.style.display = 'flex';
   }
 
   // ============================================================================
-  // MOSTRADOR RÁPIDO / POS EXPRESS EN TIENDA FÍSICA
+  // MÓDULO REGISTRO DE VENTAS EFECTIVAS (CUADERNO DIGITAL + STOCK + CAJA)
   // ============================================================================
-  function openExpressOrderModal() {
-    const modal = document.getElementById('modal-express-order');
-    const selectProd = document.getElementById('pos-select-product');
-    if (!modal || !selectProd) return;
+  let currentSaleItems = [];
 
-    selectProd.innerHTML = state.products.map(p => `
-      <option value="${p.id}" data-price="${p.precioUSD}" data-stock="${p.stockActual}">
-        ${p.sku ? `[${p.sku}] ` : ''}${p.nombre} — $${p.precioUSD.toFixed(2)} (Stock: ${p.stockActual})
-      </option>
-    `).join('');
-
-    updateExpressTotal();
-    modal.style.display = 'flex';
+  function getChannelBadgeHTML(sale) {
+    if (isSaleVoided(sale)) {
+      return `<span class="sales-channel-badge ch-void">❌ Anulada</span>`;
+    }
+    const ch = String(sale.canalVenta || (sale.origen === 'directa' ? 'WhatsApp' : 'Tienda Web'));
+    const lower = ch.toLowerCase();
+    if (lower.includes('whatsapp')) return `<span class="sales-channel-badge ch-wa">📱 WhatsApp</span>`;
+    if (lower.includes('tel')) return `<span class="sales-channel-badge ch-phone">📞 Teléfono</span>`;
+    if (lower.includes('insta')) return `<span class="sales-channel-badge ch-ig">📸 Instagram</span>`;
+    if (lower.includes('presencial') || lower.includes('mostrador')) return `<span class="sales-channel-badge ch-store">🏪 Presencial</span>`;
+    if (sale.origen !== 'directa') return `<span class="sales-channel-badge ch-web">🌐 Tienda Web</span>`;
+    return `<span class="sales-channel-badge ch-store">🛍️ ${escapeHtmlAdmin(ch)}</span>`;
   }
 
-  function updateExpressTotal() {
-    const selectProd = document.getElementById('pos-select-product');
-    const qtyInput = document.getElementById('pos-quantity');
-    const totalUsdEl = document.getElementById('pos-total-usd');
-    const totalBsEl = document.getElementById('pos-total-bs');
-    if (!selectProd || !qtyInput || !totalUsdEl || !totalBsEl) return;
-
-    const opt = selectProd.options[selectProd.selectedIndex];
-    const price = opt ? Number(opt.dataset.price || 0) : 0;
-    const qty = Math.max(1, Number(qtyInput.value) || 1);
-    const rate = Number(state.config.rateBCV || 887.30);
-
-    const totalUSD = price * qty;
-    const totalBs = totalUSD * rate;
-
-    totalUsdEl.textContent = `$${totalUSD.toFixed(2)}`;
-    totalBsEl.textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  function getPaymentIcon(method) {
+    const acc = normalizePaymentAccount(method);
+    if (acc === 'Pago Móvil') return '📲 Pago Móvil';
+    if (acc === 'Efectivo $') return '💵 Efectivo $';
+    if (acc === 'Binance') return '🟡 Binance';
+    if (acc === 'Zelle') return '🏦 Zelle';
+    return `💳 ${acc}`;
   }
 
-  function handleProcessExpressOrder(e) {
-    e.preventDefault();
-    const clientName = document.getElementById('pos-client-name').value.trim();
-    const selectProd = document.getElementById('pos-select-product');
-    const prodId = selectProd.value;
-    const qty = Number(document.getElementById('pos-quantity').value) || 1;
-    const method = document.getElementById('pos-payment-method').value;
+  function getPeriodLabel(period, from, to) {
+    if (period === 'today') return 'Hoy (Diario)';
+    if (period === 'week') return 'Esta Semana';
+    if (period === 'month') return 'Este Mes';
+    if (period === 'all') return 'Todo el Historial';
+    if (period === 'custom' && from && to) return `${formatDateVE(from)} al ${formatDateVE(to)}`;
+    return 'Período';
+  }
 
-    const product = state.products.find(p => p.id === prodId);
-    if (!product) {
-      showToast("Selecciona un insumo válido.", "error");
-      return;
-    }
+  function getFilteredSalesList() {
+    const period = state.salesPeriod || 'today';
+    const channel = state.salesChannel || 'all';
+    const showVoided = !!state.salesShowVoided;
+    const query = (state.salesSearch || '').trim().toLowerCase();
 
-    if (product.stockActual < qty) {
-      showToast(`Stock insuficiente. Disponible: ${product.stockActual}`, "error");
-      return;
-    }
+    // Base: ventas efectivas (y opcionalmente anuladas) dentro del período
+    const inPeriod = (state.orders || []).filter(o => {
+      if (!o) return false;
+      const isVoid = isSaleVoided(o);
+      if (isVoid && !showVoided) return false;
+      if (!isVoid && !isSaleEffective(o)) return false;
+      return matchesDatePeriod(o.fecha, period, state.salesCustomFrom, state.salesCustomTo);
+    });
 
-    const rate = Number(state.config.rateBCV || 887.30);
-    const totalUSD = product.precioUSD * qty;
-    const totalBs = totalUSD * rate;
-    const orderId = `TY-POS-${Math.floor(Math.random() * 90000 + 10000)}`;
-    const today = new Date().toISOString().split('T')[0];
-
-    // Descontar inventario
-    product.stockActual -= qty;
-
-    // Crear pedido en estado Entregado
-    const expressOrder = {
-      id: orderId,
-      fecha: today,
-      cliente: clientName,
-      telefono: "Mostrador",
-      tipoEntrega: "Venta Mostrador Tienda",
-      direccion: "Tiendas Yolo Maracaibo",
-      metodoPago: method,
-      referenciaPago: "POS-DIRECTO",
-      subtotalUSD: totalUSD,
-      costoDeliveryUSD: 0,
-      totalUSD: totalUSD,
-      totalBs: totalBs,
-      estado: "Entregado",
-      items: [{
-        id: product.id,
-        nombre: product.nombre,
-        precio: product.precioUSD,
-        qty: qty,
-        total: totalUSD
-      }]
+    const effectiveInPeriod = inPeriod.filter(o => !isSaleVoided(o));
+    const counts = {
+      all: effectiveInPeriod.length,
+      directa: effectiveInPeriod.filter(o => o.origen === 'directa').length,
+      web: effectiveInPeriod.filter(o => o.origen !== 'directa').length
     };
-    state.orders.unshift(expressOrder);
 
-    // Ingresar movimiento a Finanzas
+    let filtered = inPeriod;
+    if (channel === 'directa') {
+      filtered = filtered.filter(o => o.origen === 'directa');
+    } else if (channel === 'web') {
+      filtered = filtered.filter(o => o.origen !== 'directa');
+    }
+
+    if (query) {
+      filtered = filtered.filter(o => {
+        const itemsTxt = (o.items || []).map(i => `${i.nombre || ''} ${i.tono || ''}`).join(' ').toLowerCase();
+        return (
+          String(o.id || '').toLowerCase().includes(query) ||
+          String(o.cliente || '').toLowerCase().includes(query) ||
+          String(o.telefono || '').toLowerCase().includes(query) ||
+          String(o.canalVenta || '').toLowerCase().includes(query) ||
+          String(o.metodoPago || '').toLowerCase().includes(query) ||
+          String(o.referenciaPago || '').toLowerCase().includes(query) ||
+          itemsTxt.includes(query)
+        );
+      });
+    }
+
+    return { filtered, effectiveInPeriod, counts };
+  }
+
+  function renderSalesModule() {
+    const rate = Number(state.config.rateBCV || 887.30);
+
+    // Badge en pestaña: ventas efectivas de HOY
+    const todayCount = (state.orders || []).filter(o => isSaleEffective(o) && matchesDatePeriod(o.fecha, 'today')).length;
+    const tabBadge = document.getElementById('admin-sales-today-count');
+    if (tabBadge) tabBadge.textContent = todayCount;
+
+    const { filtered, counts } = getFilteredSalesList();
+
+    const cAll = document.getElementById('sales-count-all');
+    if (cAll) cAll.textContent = counts.all;
+    const cDir = document.getElementById('sales-count-direct');
+    if (cDir) cDir.textContent = counts.directa;
+    const cWeb = document.getElementById('sales-count-web');
+    if (cWeb) cWeb.textContent = counts.web;
+
+    const periodBadge = document.getElementById('sales-period-badge');
+    if (periodBadge) {
+      periodBadge.textContent = getPeriodLabel(state.salesPeriod, state.salesCustomFrom, state.salesCustomTo);
+    }
+
+    // KPIs solo sobre ventas efectivas (nunca sumar anuladas en totales)
+    const activeFiltered = filtered.filter(o => !isSaleVoided(o));
+    const totalUSD = activeFiltered.reduce((s, o) => s + Number(o.totalUSD || 0), 0);
+    const totalBs = totalUSD * rate;
+    const totalUnits = activeFiltered.reduce((s, o) => {
+      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0);
+      return s + (units || 1);
+    }, 0);
+    const totalCostUSD = activeFiltered.reduce((s, o) => s + computeSaleCostUSD(o), 0);
+    const totalProfitUSD = totalUSD - totalCostUSD;
+    const marginPct = totalUSD > 0 ? ((totalProfitUSD / totalUSD) * 100).toFixed(1) : '0';
+    const avgTicket = activeFiltered.length > 0 ? (totalUSD / activeFiltered.length) : 0;
+
+    const elTotalUsd = document.getElementById('sales-kpi-total-usd');
+    if (elTotalUsd) elTotalUsd.textContent = `$${totalUSD.toFixed(2)}`;
+    const elTotalBs = document.getElementById('sales-kpi-total-bs');
+    if (elTotalBs) elTotalBs.textContent = `${formatBsVE(totalBs)} · ${activeFiltered.length} ${activeFiltered.length === 1 ? 'venta' : 'ventas'}`;
+
+    const elUnits = document.getElementById('sales-kpi-units');
+    if (elUnits) elUnits.textContent = totalUnits;
+    const elAvg = document.getElementById('sales-kpi-avg-ticket');
+    if (elAvg) elAvg.textContent = `Ticket prom: $${avgTicket.toFixed(2)}`;
+
+    const elProfit = document.getElementById('sales-kpi-profit-usd');
+    if (elProfit) elProfit.textContent = `$${totalProfitUSD.toFixed(2)}`;
+    const elMargin = document.getElementById('sales-kpi-margin');
+    if (elMargin) elMargin.textContent = `Margen: ${marginPct}%`;
+
+    // Desglose por método de pago
+    const methodsBox = document.getElementById('sales-kpi-methods');
+    if (methodsBox) {
+      const byAcc = { 'Pago Móvil': 0, 'Efectivo $': 0, 'Binance': 0, 'Zelle': 0 };
+      activeFiltered.forEach(o => {
+        const acc = normalizePaymentAccount(o.metodoPago);
+        byAcc[acc] = (byAcc[acc] || 0) + Number(o.totalUSD || 0);
+      });
+      const nonZero = Object.entries(byAcc).filter(([, val]) => val > 0);
+      if (nonZero.length === 0) {
+        methodsBox.innerHTML = `<span style="color:var(--text-muted); font-weight:500;">Sin cobros en este período</span>`;
+      } else {
+        methodsBox.innerHTML = nonZero.map(([k, val]) =>
+          `<div>${getPaymentIcon(k)}: <strong style="color:var(--text-main);">$${val.toFixed(2)}</strong></div>`
+        ).join('');
+      }
+    }
+
+    const tbody = document.getElementById('sales-table-body');
+    const mobileBox = document.getElementById('sales-mobile-cards');
+    if (!tbody || !mobileBox) return;
+
+    if (filtered.length === 0) {
+      const emptyMsg = `
+        <div style="text-align:center; padding:32px 16px; color:var(--text-muted);">
+          <div style="font-size:2.2rem; margin-bottom:8px;">🧾</div>
+          <p style="font-weight:700; color:var(--text-main); margin-bottom:4px;">No hay ventas registradas en este período</p>
+          <p style="font-size:0.84rem; margin-bottom:14px;">Registra tus ventas por WhatsApp, teléfono o en persona con el botón <strong>➕ Registrar Venta Directa</strong>.</p>
+          <button type="button" class="btn-primary" data-action="empty-open-sale" style="padding:8px 18px; font-size:0.84rem;">➕ Registrar primera venta</button>
+        </div>
+      `;
+      tbody.innerHTML = `<tr><td colspan="8">${emptyMsg}</td></tr>`;
+      mobileBox.innerHTML = emptyMsg;
+      const emptyBtn1 = tbody.querySelector('[data-action="empty-open-sale"]');
+      if (emptyBtn1) emptyBtn1.addEventListener('click', openDirectSaleModal);
+      const emptyBtn2 = mobileBox.querySelector('[data-action="empty-open-sale"]');
+      if (emptyBtn2) emptyBtn2.addEventListener('click', openDirectSaleModal);
+      return;
+    }
+
+    // Tabla para PC
+    tbody.innerHTML = filtered.map(sale => {
+      const voided = isSaleVoided(sale);
+      const saleUsd = Number(sale.totalUSD || 0);
+      const saleBs = saleUsd * rate;
+      const saleCost = computeSaleCostUSD(sale);
+      const saleProfit = saleUsd - saleCost;
+      const itemsHtml = (sale.items || []).map(it => {
+        const q = Number(it.qty || it.quantity || 1);
+        const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const tono = it.tono ? ` <em>(${escapeHtmlAdmin(it.tono)})</em>` : '';
+        return `<div><strong>${q}x</strong> ${escapeHtmlAdmin(it.nombre)}${tono} <span style="color:var(--text-muted);">($${p.toFixed(2)})</span></div>`;
+      }).join('') || '<span style="color:var(--text-muted);">Venta general</span>';
+
+      return `
+        <tr class="${voided ? 'sales-row-voided' : ''}">
+          <td style="white-space:nowrap;">
+            <strong>${formatDateVE(sale.fecha)}</strong>
+            ${sale.hora ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.hora)}</div>` : ''}
+          </td>
+          <td>
+            <div class="order-id-badge" style="font-size:0.74rem; margin-bottom:4px; display:inline-block;">${escapeHtmlAdmin(sale.id)}</div>
+            <div>${getChannelBadgeHTML(sale)}</div>
+          </td>
+          <td>
+            <strong>${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+            ${sale.telefono ? `<div style="font-size:0.74rem; color:var(--text-secondary);">📱 ${escapeHtmlAdmin(sale.telefono)}</div>` : ''}
+            ${sale.salon ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.salon)}</div>` : ''}
+          </td>
+          <td style="font-size:0.82rem; max-width:260px;">${itemsHtml}</td>
+          <td>
+            <span class="sales-pay-pill">${getPaymentIcon(sale.metodoPago)}</span>
+            ${sale.referenciaPago ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">Ref: ${escapeHtmlAdmin(sale.referenciaPago)}</div>` : ''}
+          </td>
+          <td style="white-space:nowrap;">
+            <strong style="color:var(--ty-primary); font-size:0.95rem;">$${saleUsd.toFixed(2)} BCV</strong>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+          </td>
+          <td style="white-space:nowrap;">
+            <strong style="color:${voided ? 'var(--text-muted)' : '#10b981'};">${voided ? '$0.00' : `+$${saleProfit.toFixed(2)}`}</strong>
+          </td>
+          <td style="white-space:nowrap;">
+            <div style="display:flex; gap:5px; flex-wrap:nowrap;">
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="receipt" data-sale-id="${sale.id}" title="Ver / Imprimir Nota de Venta">📄</button>
+              <button type="button" class="btn-whatsapp-outline" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="wa" data-sale-id="${sale.id}" title="Enviar comprobante por WhatsApp">📲</button>
+              ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}" title="Anular venta y devolver stock">↩️</button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    // Tarjetas para Celular (cero scroll horizontal incómodo!)
+    mobileBox.innerHTML = filtered.map(sale => {
+      const voided = isSaleVoided(sale);
+      const saleUsd = Number(sale.totalUSD || 0);
+      const saleBs = saleUsd * rate;
+      const saleProfit = saleUsd - computeSaleCostUSD(sale);
+      const itemsHtml = (sale.items || []).map(it => {
+        const q = Number(it.qty || it.quantity || 1);
+        const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const tono = it.tono ? ` (${escapeHtmlAdmin(it.tono)})` : '';
+        return `<div>• <strong>${q}x</strong> ${escapeHtmlAdmin(it.nombre)}${tono} — $${(q * p).toFixed(2)}</div>`;
+      }).join('') || '<div>• Venta general</div>';
+
+      return `
+        <div class="sales-mobile-card ${voided ? 'sales-row-voided' : ''}">
+          <div class="sales-mobile-card-top">
+            <div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                <span class="order-id-badge" style="font-size:0.72rem;">${escapeHtmlAdmin(sale.id)}</span>
+                ${getChannelBadgeHTML(sale)}
+              </div>
+              <strong style="font-size:0.96rem; color:var(--text-main);">${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+              <div style="font-size:0.75rem; color:var(--text-muted);">
+                📅 ${formatDateVE(sale.fecha)}${sale.hora ? ' · ' + escapeHtmlAdmin(sale.hora) : ''}${sale.telefono ? ' · 📱 ' + escapeHtmlAdmin(sale.telefono) : ''}
+              </div>
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div style="font-size:1.05rem; font-weight:800; color:var(--ty-primary);">$${saleUsd.toFixed(2)} <span style="font-size:0.68rem;">BCV</span></div>
+              <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+            </div>
+          </div>
+
+          <div class="sales-mobile-card-items">${itemsHtml}</div>
+
+          <div class="sales-mobile-card-meta">
+            <span class="sales-pay-pill">${getPaymentIcon(sale.metodoPago)}${sale.referenciaPago ? ` · #${escapeHtmlAdmin(sale.referenciaPago)}` : ''}</span>
+            <span style="color:${voided ? 'var(--text-muted)' : '#10b981'}; font-weight:700;">
+              ${voided ? 'Anulada' : `Ganancia est: +$${saleProfit.toFixed(2)}`}
+            </span>
+          </div>
+
+          <div class="sales-mobile-card-actions">
+            <button type="button" class="btn-secondary" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="receipt" data-sale-id="${sale.id}">📄 Nota</button>
+            <button type="button" class="btn-whatsapp-outline" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="wa" data-sale-id="${sale.id}">📲 WhatsApp</button>
+            ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:6px 10px; font-size:0.78rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}">↩️ Anular</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Wire actions for both desktop & mobile containers
+    [tbody, mobileBox].forEach(root => {
+      root.querySelectorAll('[data-sale-action]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const action = btn.dataset.saleAction;
+          const saleId = btn.dataset.saleId;
+          const sale = (state.orders || []).find(o => o.id === saleId);
+          if (!sale) return;
+          if (action === 'receipt') {
+            showQuoteModal(Object.assign({}, sale, { isSaleReceipt: true }));
+          } else if (action === 'wa') {
+            sendSaleWhatsAppReceipt(sale);
+          } else if (action === 'void') {
+            voidDirectSale(sale.id);
+          }
+        });
+      });
+    });
+  }
+
+  function sendSaleWhatsAppReceipt(sale) {
+    const rate = Number(state.config.rateBCV || 887.30);
+    const totalUsd = Number(sale.totalUSD || 0);
+    const totalBs = totalUsd * rate;
+    const lines = (sale.items || []).map(it => {
+      const q = Number(it.qty || it.quantity || 1);
+      const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const tono = it.tono ? ` (${it.tono})` : '';
+      return `• ${q}x ${it.nombre}${tono} — $${(q * p).toFixed(2)}`;
+    }).join('\n');
+
+    const msg =
+      `✨ *TIENDAS YOLO® — COMPROBANTE DE COMPRA*\n` +
+      `🧾 *Folio:* ${sale.id}\n` +
+      `📅 *Fecha:* ${formatDateVE(sale.fecha)}\n` +
+      `👤 *Clienta:* ${sale.cliente || 'Clienta'}\n\n` +
+      `🛍️ *Detalle:*\n${lines}\n\n` +
+      `💵 *Total:* $${totalUsd.toFixed(2)} BCV (${formatBsVE(totalBs)})\n` +
+      `💳 *Método de pago:* ${normalizePaymentAccount(sale.metodoPago)}${sale.referenciaPago ? ` (Ref: ${sale.referenciaPago})` : ''}\n\n` +
+      `_¡Gracias por tu compra en Tiendas Yolo® Maracaibo!_ 🌸`;
+
+    let phone = String(sale.telefono || '').replace(/\D/g, '');
+    if (phone) {
+      if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
+      window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+  }
+
+  function voidDirectSale(saleId) {
+    const sale = (state.orders || []).find(o => o.id === saleId);
+    if (!sale || isSaleVoided(sale)) return;
+    const msg = `¿Anular la venta #${sale.id} de ${sale.cliente} ($${Number(sale.totalUSD || 0).toFixed(2)})?\n\n` +
+      `• Se devolverá el stock al inventario automáticamente.\n` +
+      `• Se revertirá el ingreso en tu Caja y Libro Diario.`;
+    if (!confirm(msg)) return;
+
+    sale.estado = 'Cancelado';
+    sale.anulada = true;
+    sale.fechaAnulacion = getLocalDateISO();
+
+    // Devolver stock al inventario
+    const stockUpdates = [];
+    (sale.items || []).forEach(it => {
+      if (it.id) {
+        const prod = (state.products || []).find(p => p.id === it.id);
+        if (prod) {
+          prod.stockActual = Number(prod.stockActual || 0) + Number(it.qty || it.quantity || 1);
+          stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+        }
+      }
+    });
+
+    // Eliminar ingreso vinculado de Caja / Libro Diario local
+    state.finances = (state.finances || []).filter(f => f.saleId !== sale.id && f.idReferencia !== sale.id);
+
+    // Ajustar historial de clienta si existía
+    if (sale.cliente) {
+      const cleanPhone = String(sale.telefono || '').replace(/\D/g, '');
+      const client = (state.clients || []).find(c =>
+        (cleanPhone && String(c.telefono || '').replace(/\D/g, '') === cleanPhone) ||
+        (c.nombre && c.nombre.toLowerCase() === sale.cliente.toLowerCase())
+      );
+      if (client) {
+        client.totalPedidos = Math.max(0, Number(client.totalPedidos || 1) - 1);
+        client.totalCompradoUSD = Math.max(0, Number(client.totalCompradoUSD || 0) - Number(sale.totalUSD || 0));
+      }
+    }
+
+    saveState();
+    renderAllAdminModules();
+    showToast(`↩️ Venta #${sale.id} anulada · Stock devuelto al inventario y Caja actualizada.`, 'info');
+
+    if (state.config.sheetsApiUrl) {
+      Promise.all([
+        syncWithSheets('update_order_status', { orderId: sale.id, newStatus: 'Cancelado' }, true),
+        ...stockUpdates.map(u => syncWithSheets('update_stock', u, true))
+      ]).catch(() => {});
+    }
+  }
+
+  function exportFilteredSalesCSV() {
+    const rate = Number(state.config.rateBCV || 887.30);
+    const { filtered } = getFilteredSalesList();
+    const activeOnly = filtered.filter(o => !isSaleVoided(o));
+    if (activeOnly.length === 0) {
+      showToast('No hay ventas efectivas en este período para exportar.', 'info');
+      return;
+    }
+    const rows = [
+      ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_USD_BCV', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
+    ].concat(activeOnly.map(o => {
+      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
+      const itemsStr = (o.items || []).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
+      const cost = computeSaleCostUSD(o);
+      const total = Number(o.totalUSD || 0);
+      return [
+        o.id,
+        formatDateVE(o.fecha),
+        o.canalVenta || (o.origen === 'directa' ? 'Directa' : 'Tienda Web'),
+        o.cliente || '',
+        o.telefono || '',
+        itemsStr,
+        units,
+        normalizePaymentAccount(o.metodoPago),
+        o.referenciaPago || '',
+        total.toFixed(2),
+        (total * rate).toFixed(2),
+        cost.toFixed(2),
+        (total - cost).toFixed(2),
+        o.estado || 'Entregado'
+      ];
+    }));
+    const periodSlug = state.salesPeriod || 'ventas';
+    exportToCSV(`Tiendas_Yolo_Ventas_${periodSlug}_${getLocalDateISO()}.csv`, rows);
+    showToast(`📥 Exportadas ${activeOnly.length} ventas efectivas a CSV.`, 'success');
+  }
+
+  // ---- MODAL: REGISTRAR VENTA DIRECTA ----
+  function populateDirectSaleClients() {
+    const sel = document.getElementById('ds-client-select');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">-- Nueva clienta / Escribir abajo --</option>';
+    (state.clients || []).forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id || c.telefono || c.nombre;
+      const salon = c.salonNegocio ? ` · ${c.salonNegocio}` : '';
+      opt.textContent = `${c.nombre || 'Clienta'}${c.telefono ? ` (${c.telefono})` : ''}${salon}`;
+      sel.appendChild(opt);
+    });
+  }
+
+  function populateDirectSaleProducts(filterQuery = '') {
+    const sel = document.getElementById('ds-prod-select');
+    if (!sel) return;
+    const q = filterQuery.trim().toLowerCase();
+    const list = (state.products || []).filter(p => {
+      if (!p || !p.nombre) return false;
+      if (!q) return true;
+      return (
+        p.nombre.toLowerCase().includes(q) ||
+        String(p.sku || '').toLowerCase().includes(q) ||
+        String(p.categoria || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (list.length === 0) {
+      sel.innerHTML = '<option value="">No se encontraron productos con ese filtro</option>';
+      handleDirectSaleProductChange();
+      return;
+    }
+
+    sel.innerHTML = list.map(p => {
+      const stockNum = Number(p.stockActual || 0);
+      const stockLabel = stockNum <= 0 ? 'AGOTADO' : `Stock: ${stockNum}`;
+      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${Number(p.precioUSD || 0)}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
+        ${escapeHtmlAdmin(p.nombre)} — $${Number(p.precioUSD || 0).toFixed(2)} BCV (${stockLabel})
+      </option>`;
+    }).join('');
+
+    handleDirectSaleProductChange();
+  }
+
+  function handleDirectSaleProductChange() {
+    const sel = document.getElementById('ds-prod-select');
+    const priceInput = document.getElementById('ds-prod-price');
+    const toneWrap = document.getElementById('ds-tone-wrap');
+    const toneSel = document.getElementById('ds-tone-select');
+    if (!sel) return;
+
+    const prod = (state.products || []).find(p => p.id === sel.value);
+    if (prod) {
+      if (priceInput) priceInput.value = Number(prod.precioUSD || 0).toFixed(2);
+      if (toneWrap && toneSel) {
+        if (Array.isArray(prod.colores) && prod.colores.length > 0) {
+          toneSel.innerHTML = prod.colores.map(c => `<option value="${escapeHtmlAdmin(c.nombre)}">${escapeHtmlAdmin(c.nombre)}</option>`).join('');
+          toneWrap.style.display = 'block';
+        } else {
+          toneSel.innerHTML = '';
+          toneWrap.style.display = 'none';
+        }
+      }
+    } else {
+      if (priceInput) priceInput.value = '';
+      if (toneWrap) toneWrap.style.display = 'none';
+    }
+  }
+
+  function updateDirectSaleSummary() {
+    const rate = Number(state.config.rateBCV || 887.30);
+    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const totalBs = totalUSD * rate;
+    const totalUnits = currentSaleItems.reduce((s, it) => s + it.qty, 0);
+    const totalCost = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
+    const profit = totalUSD - totalCost;
+
+    const elUsd = document.getElementById('ds-summary-usd');
+    if (elUsd) elUsd.textContent = `$${totalUSD.toFixed(2)}`;
+    const elBs = document.getElementById('ds-summary-bs');
+    if (elBs) elBs.textContent = formatBsVE(totalBs);
+    const elUnits = document.getElementById('ds-summary-units');
+    if (elUnits) elUnits.textContent = totalUnits;
+    const elCost = document.getElementById('ds-summary-cost');
+    if (elCost) elCost.textContent = `$${totalCost.toFixed(2)}`;
+    const elProf = document.getElementById('ds-summary-profit');
+    if (elProf) elProf.textContent = `${profit >= 0 ? '+' : ''}$${profit.toFixed(2)}`;
+  }
+
+  function renderDirectSaleItems() {
+    const box = document.getElementById('ds-items-list');
+    if (!box) return;
+
+    if (currentSaleItems.length === 0) {
+      box.innerHTML = `<div class="ds-empty-items">Aún no has añadido productos a esta venta. Selecciona uno arriba y pulsa <strong>➕ Añadir</strong>.</div>`;
+      updateDirectSaleSummary();
+      return;
+    }
+
+    box.innerHTML = currentSaleItems.map((it, idx) => {
+      const sub = it.precio * it.qty;
+      const tonoTxt = it.tono ? ` · Tono: ${escapeHtmlAdmin(it.tono)}` : '';
+      const stockTag = it.id ? 'Descuenta inventario' : 'Artículo manual';
+      return `
+        <div class="ds-item-row">
+          <div class="ds-item-info">
+            <div class="ds-item-title">${it.qty}x ${escapeHtmlAdmin(it.nombre)}${tonoTxt}</div>
+            <div class="ds-item-sub">$${it.precio.toFixed(2)} BCV c/u · ${stockTag}</div>
+          </div>
+          <div class="ds-item-right">
+            <div class="ds-item-total">$${sub.toFixed(2)}</div>
+            <button type="button" class="btn-micro" data-ds-remove="${idx}" style="color:#ef4444; background:rgba(239,68,68,0.1);" title="Quitar">✕</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.querySelectorAll('[data-ds-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentSaleItems.splice(Number(btn.dataset.dsRemove), 1);
+        renderDirectSaleItems();
+      });
+    });
+
+    updateDirectSaleSummary();
+  }
+
+  function openDirectSaleModal() {
+    const modal = document.getElementById('modal-direct-sale');
+    const form = document.getElementById('form-direct-sale');
+    if (!modal || !form) return;
+
+    currentSaleItems = [];
+    form.reset();
+
+    const dateInput = document.getElementById('ds-date');
+    if (dateInput) dateInput.value = getLocalDateISO();
+    const filterInput = document.getElementById('ds-prod-filter');
+    if (filterInput) filterInput.value = '';
+    const customBox = document.getElementById('ds-custom-item-box');
+    if (customBox) customBox.style.display = 'none';
+
+    populateDirectSaleClients();
+    populateDirectSaleProducts('');
+    renderDirectSaleItems();
+
+    modal.style.display = 'flex';
+  }
+
+  function handleAddDirectSaleCatalogItem() {
+    const sel = document.getElementById('ds-prod-select');
+    const qtyEl = document.getElementById('ds-prod-qty');
+    const priceEl = document.getElementById('ds-prod-price');
+    const toneWrap = document.getElementById('ds-tone-wrap');
+    const toneSel = document.getElementById('ds-tone-select');
+    if (!sel || !sel.value) {
+      showToast('Selecciona un producto válido del inventario.', 'error');
+      return;
+    }
+
+    const prod = (state.products || []).find(p => p.id === sel.value);
+    if (!prod) return;
+
+    const qty = Math.max(1, parseInt(qtyEl ? qtyEl.value : '1', 10) || 1);
+    const customPrice = parseFloat(String(priceEl ? priceEl.value : '').replace(',', '.'));
+    const unitPrice = !isNaN(customPrice) && customPrice >= 0 ? customPrice : Number(prod.precioUSD || 0);
+    const tono = (toneWrap && toneWrap.style.display !== 'none' && toneSel && toneSel.value) ? toneSel.value : '';
+
+    // Validar stock disponible considerando lo ya agregado al carrito de esta venta
+    const alreadyInCart = currentSaleItems
+      .filter(i => i.id === prod.id)
+      .reduce((s, i) => s + i.qty, 0);
+    const available = Number(prod.stockActual || 0);
+
+    if (available < alreadyInCart + qty) {
+      showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${available} (en esta venta ya tienes ${alreadyInCart}).`, 'error');
+      return;
+    }
+
+    const existing = currentSaleItems.find(i => i.id === prod.id && (i.tono || '') === tono && i.precio === unitPrice);
+    if (existing) {
+      existing.qty += qty;
+    } else {
+      currentSaleItems.push({
+        id: prod.id,
+        sku: prod.sku || '',
+        nombre: prod.nombre,
+        tono,
+        precio: unitPrice,
+        precioUSD: unitPrice,
+        costo: Number(prod.costoUSD || 0),
+        qty,
+        quantity: qty
+      });
+    }
+
+    if (qtyEl) qtyEl.value = 1;
+    renderDirectSaleItems();
+  }
+
+  function handleAddDirectSaleCustomItem() {
+    const nameEl = document.getElementById('ds-custom-name');
+    const qtyEl = document.getElementById('ds-custom-qty');
+    const priceEl = document.getElementById('ds-custom-price');
+    const name = nameEl ? nameEl.value.trim() : '';
+    const qty = Math.max(1, parseInt(qtyEl ? qtyEl.value : '1', 10) || 1);
+    const price = parseFloat(String(priceEl ? priceEl.value : '').replace(',', '.'));
+
+    if (!name || isNaN(price) || price <= 0) {
+      showToast('Escribe el nombre y el precio en USD del artículo manual.', 'error');
+      return;
+    }
+
+    currentSaleItems.push({
+      id: null,
+      sku: 'MANUAL',
+      nombre: name,
+      tono: '',
+      precio: price,
+      precioUSD: price,
+      costo: 0,
+      qty,
+      quantity: qty
+    });
+
+    if (nameEl) nameEl.value = '';
+    if (qtyEl) qtyEl.value = 1;
+    if (priceEl) priceEl.value = '';
+    renderDirectSaleItems();
+  }
+
+  function handleSaveDirectSale(e) {
+    e.preventDefault();
+    const clientName = (document.getElementById('ds-client-name')?.value || '').trim();
+    const clientPhone = (document.getElementById('ds-client-phone')?.value || '').trim();
+    const clientSalon = (document.getElementById('ds-client-salon')?.value || '').trim();
+    const clientSelectId = document.getElementById('ds-client-select')?.value || '';
+    const channel = document.getElementById('ds-channel')?.value || 'WhatsApp';
+    const saleDate = document.getElementById('ds-date')?.value || getLocalDateISO();
+    const payMethod = normalizePaymentAccount(document.getElementById('ds-payment-method')?.value || 'Pago Móvil');
+    const payRef = (document.getElementById('ds-payment-ref')?.value || '').trim();
+    const notes = (document.getElementById('ds-notes')?.value || '').trim();
+
+    if (!clientName) {
+      showToast('Escribe el nombre de la clienta.', 'error');
+      return;
+    }
+    if (currentSaleItems.length === 0) {
+      showToast('Agrega al menos un producto pulsando "➕ Añadir" antes de guardar.', 'error');
+      return;
+    }
+
+    // Revalidar stock justo antes de guardar
+    const qtyByProd = {};
+    for (const it of currentSaleItems) {
+      if (it.id) qtyByProd[it.id] = (qtyByProd[it.id] || 0) + it.qty;
+    }
+    for (const [pid, needQty] of Object.entries(qtyByProd)) {
+      const prod = (state.products || []).find(p => p.id === pid);
+      if (prod && Number(prod.stockActual || 0) < needQty) {
+        showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stockActual}`, 'error');
+        return;
+      }
+    }
+
+    const rate = Number(state.config.rateBCV || 887.30);
+    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const totalBs = totalUSD * rate;
+    const costoTotalUSD = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
+    const gananciaEstUSD = totalUSD - costoTotalUSD;
+    const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+    const dateDigits = saleDate.replace(/-/g, '');
+    const saleId = `VTA-${dateDigits}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const activeUserId = sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely';
+    const activeUserName = (ADMIN_USERS[activeUserId] && ADMIN_USERS[activeUserId].name) || 'Administración';
+
+    // 1. Descontar stock de inventario
+    const stockUpdates = [];
+    for (const [pid, qtySold] of Object.entries(qtyByProd)) {
+      const prod = (state.products || []).find(p => p.id === pid);
+      if (prod) {
+        prod.stockActual = Math.max(0, Number(prod.stockActual || 0) - qtySold);
+        stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+      }
+    }
+
+    // 2. Guardar o actualizar clienta en CRM
+    let savedClientObj = null;
+    const cleanPhone = clientPhone.replace(/\D/g, '');
+    let existingClient = null;
+    if (clientSelectId) {
+      existingClient = (state.clients || []).find(c => (c.id || c.telefono || c.nombre) === clientSelectId);
+    }
+    if (!existingClient && cleanPhone) {
+      existingClient = (state.clients || []).find(c => String(c.telefono || '').replace(/\D/g, '') === cleanPhone);
+    }
+    if (!existingClient) {
+      existingClient = (state.clients || []).find(c => c.nombre && c.nombre.toLowerCase() === clientName.toLowerCase());
+    }
+
+    if (existingClient) {
+      existingClient.totalPedidos = Number(existingClient.totalPedidos || 0) + 1;
+      existingClient.totalCompradoUSD = Number(existingClient.totalCompradoUSD || 0) + totalUSD;
+      if (clientPhone && !existingClient.telefono) existingClient.telefono = clientPhone;
+      if (clientSalon && !existingClient.salonNegocio) existingClient.salonNegocio = clientSalon;
+      savedClientObj = existingClient;
+    } else if (clientPhone || clientSalon) {
+      savedClientObj = {
+        id: `CLI-${String((state.clients || []).length + 1).padStart(3, '0')}`,
+        nombre: clientName,
+        telefono: clientPhone,
+        salonNegocio: clientSalon || 'Clienta Directa',
+        zonaMaracaibo: 'Maracaibo',
+        nivelFidelidad: 'Manicurista',
+        totalPedidos: 1,
+        totalCompradoUSD: totalUSD,
+        instagram: ''
+      };
+      state.clients.push(savedClientObj);
+    }
+
+    // 3. Registrar Venta Efectiva
+    const normalizedItems = currentSaleItems.map(it => ({
+      id: it.id,
+      sku: it.sku || '',
+      nombre: it.nombre,
+      tono: it.tono || '',
+      precio: it.precio,
+      precioUSD: it.precio,
+      costo: it.costo || 0,
+      qty: it.qty,
+      quantity: it.qty,
+      total: it.precio * it.qty
+    }));
+
+    const saleRecord = {
+      id: saleId,
+      fecha: saleDate,
+      hora: nowTime,
+      cliente: clientName,
+      telefono: clientPhone,
+      salon: clientSalon,
+      tipoEntrega: `Venta Directa (${channel})`,
+      modalidadEntrega: `Venta Directa | Canal: ${channel}`,
+      direccion: clientSalon || 'Venta Directa Tiendas Yolo',
+      metodoPago: payMethod,
+      referenciaPago: payRef,
+      referencia: payRef,
+      subtotalUSD: totalUSD,
+      descuentoUSD: 0,
+      costoDeliveryUSD: 0,
+      deliveryUSD: 0,
+      totalUSD,
+      totalBs,
+      costoTotalUSD,
+      gananciaEstUSD,
+      estado: 'Entregado',
+      origen: 'directa',
+      canalVenta: channel,
+      registradoPor: activeUserName,
+      notas: `[VENTA DIRECTA | Canal: ${channel}]${notes ? ' ' + notes : ''}`,
+      items: normalizedItems
+    };
+    state.orders.unshift(saleRecord);
+
+    // 4. Registrar Ingreso en Libro Diario / Caja (Finanzas)
+    const itemsShort = normalizedItems.map(i => `${i.qty}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ');
+    const finId = `TY-FIN-${String((state.finances || []).length + 1).padStart(4, '0')}`;
     const finEntry = {
-      id: `TY-FIN-${("0000" + (state.finances.length + 1)).slice(-4)}`,
-      fecha: today,
-      tipo: "Ingreso",
-      categoria: "Venta Insumos",
-      descripcion: `Venta Mostrador #${orderId} (${qty}x ${product.nombre})`,
-      cuentaMetodo: method,
+      id: finId,
+      fecha: saleDate,
+      tipo: 'Ingreso',
+      categoria: 'Venta Insumos',
+      descripcion: `Venta Directa #${saleId} (${channel}): ${itemsShort}`,
+      cuentaMetodo: payMethod,
+      cuenta: payMethod,
       montoUSD: totalUSD,
       montoBs: totalBs,
-      idReferencia: orderId,
-      notas: "Venta rápida en mostrador"
+      tasaBCV: rate,
+      idReferencia: payRef || saleId,
+      referencia: payRef || saleId,
+      saleId: saleId,
+      clienteId: savedClientObj ? savedClientObj.id : null,
+      clienteNombre: clientName,
+      cliente: clientName,
+      clienteTelefono: clientPhone,
+      notas: notes || `Venta directa vía ${channel}`
     };
     state.finances.unshift(finEntry);
 
     saveState();
     renderAllAdminModules();
 
-    document.getElementById('modal-express-order').style.display = 'none';
-    showToast(`¡Venta rápida #${orderId} procesada exitosamente!`, "success");
+    document.getElementById('modal-direct-sale').style.display = 'none';
+    showToast(`Venta #${saleId} guardada · Stock descontado e ingreso cargado en ${payMethod}.`, 'success');
 
+    // 5. Sincronizar todo con Google Sheets en la nube en silencio (sin saturar notificaciones)
     if (state.config.sheetsApiUrl) {
-      syncWithSheets('save_order', expressOrder);
-      syncWithSheets('save_finance_movement', finEntry);
+      const jobs = [
+        syncWithSheets('save_order', saleRecord, true),
+        syncWithSheets('save_finance_movement', finEntry, true),
+        ...stockUpdates.map(u => syncWithSheets('update_stock', u, true))
+      ];
+      if (savedClientObj) jobs.push(syncWithSheets('save_client', savedClientObj, true));
+      Promise.all(jobs).then(results => {
+        if (results.every(r => r && r.success)) {
+          showToast(`☁️ Venta #${saleId} respaldada en Google Sheets.`, 'success');
+        }
+      }).catch(() => {});
     }
   }
 
@@ -1628,11 +2653,12 @@
     const type = document.getElementById('fin-type').value;
     const category = document.getElementById('fin-category').value;
     const desc = document.getElementById('fin-description').value.trim();
-    const account = document.getElementById('fin-account').value;
-    const date = document.getElementById('fin-date').value || new Date().toISOString().split('T')[0];
-    const amountUSD = Number(document.getElementById('fin-amount-usd').value);
+    const account = normalizePaymentAccount(document.getElementById('fin-account').value);
+    const date = document.getElementById('fin-date').value || getLocalDateISO();
+    const amountUSD = parseFloat(String(document.getElementById('fin-amount-usd').value || '').replace(',', '.'));
     const rate = Number(state.config.rateBCV || 887.30);
-    const amountBs = Number(document.getElementById('fin-amount-bs').value) || (amountUSD * rate);
+    const bsRaw = parseFloat(String(document.getElementById('fin-amount-bs').value || '').replace(',', '.'));
+    const amountBs = (!isNaN(bsRaw) && bsRaw > 0) ? bsRaw : (amountUSD * rate);
     const ref = document.getElementById('fin-ref').value.trim();
 
     if (!desc || isNaN(amountUSD) || amountUSD <= 0) {
@@ -1684,11 +2710,15 @@
       categoria: category,
       descripcion: desc,
       cuentaMetodo: account,
+      cuenta: account,
       montoUSD: amountUSD,
       montoBs: amountBs,
+      tasaBCV: rate,
       idReferencia: ref,
+      referencia: ref,
       clienteId: assignedClient ? assignedClient.id : null,
       clienteNombre: assignedClient ? assignedClient.nombre : null,
+      cliente: assignedClient ? assignedClient.nombre : "",
       clienteTelefono: assignedClient ? assignedClient.telefono : null,
       notas: assignedClient ? `Venta manual adjudicada a ${assignedClient.nombre} (${assignedClient.telefono})` : "Registrado manualmente en panel administrativo"
     };
@@ -1704,7 +2734,7 @@
     }
 
     document.getElementById('modal-finance-entry').style.display = 'none';
-    showToast(assignedClient ? `✅ Venta adjudicada a ${assignedClient.nombre} con éxito.` : "Movimiento financiero registrado.", "success");
+    showToast(assignedClient ? `✅ Movimiento adjudicado a ${assignedClient.nombre} con éxito.` : "Movimiento financiero registrado.", "success");
   }
 
   // ============================================================================
@@ -1840,17 +2870,23 @@
     const container = document.getElementById('toast-notification-container');
     if (!container) return;
 
+    // Mantener máximo 2 notificaciones visibles para nunca tapar la pantalla en móvil
+    while (container.children.length >= 2) {
+      container.firstElementChild.remove();
+    }
+
     const toast = document.createElement('div');
     toast.className = `toast-msg ${type}`;
     let icon = type === 'success' ? '✅' : (type === 'error' ? '⚠️' : 'ℹ️');
-    toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+    const cleanMsg = String(message || '').replace(/^(✅|⚠️|ℹ️)\s*/, '');
+    toast.innerHTML = `<span>${icon}</span> <span>${cleanMsg}</span>`;
     container.appendChild(toast);
 
     setTimeout(() => {
       toast.style.opacity = '0';
       toast.style.transition = 'all 0.3s ease';
       setTimeout(() => toast.remove(), 300);
-    }, 3500);
+    }, 3200);
   }
 
   // ============================================================================
@@ -1872,9 +2908,6 @@
     if (btnLockSession) btnLockSession.addEventListener('click', handleLockSession);
 
     // Header Controls Luxury
-    const btnFastOrder = document.getElementById('btn-topbar-fast-order');
-    if (btnFastOrder) btnFastOrder.addEventListener('click', openExpressOrderModal);
-
     const btnReportZ = document.getElementById('btn-topbar-report-z');
     if (btnReportZ) btnReportZ.addEventListener('click', generateDailyCashReport);
 
@@ -1920,6 +2953,7 @@
     document.querySelectorAll('.admin-tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.tab;
+        state.adminTab = tab;
         document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
 
@@ -1928,6 +2962,7 @@
         if (activeP) activeP.style.display = 'block';
 
         if (tab === 'admin-dashboard') renderAdminDashboard();
+        if (tab === 'admin-sales') renderSalesModule();
         if (tab === 'admin-orders') renderAdminOrders();
         if (tab === 'admin-quotes') renderAdminQuotes();
         if (tab === 'admin-finances') renderFinancesTable();
@@ -1936,6 +2971,135 @@
         if (tab === 'admin-settings') loadSettingsInputs();
       });
     });
+
+    // Accesos rápidos del Dashboard
+    const btnDashNewSale = document.getElementById('btn-dash-new-sale');
+    if (btnDashNewSale) btnDashNewSale.addEventListener('click', openDirectSaleModal);
+
+    const btnDashGoSales = document.getElementById('btn-dash-go-sales');
+    if (btnDashGoSales) {
+      btnDashGoSales.addEventListener('click', () => {
+        const salesTab = document.querySelector('[data-tab="admin-sales"]');
+        if (salesTab) salesTab.click();
+      });
+    }
+
+    // Módulo Registro de Ventas Efectivas
+    const btnOpenDirectSale = document.getElementById('btn-open-direct-sale');
+    if (btnOpenDirectSale) btnOpenDirectSale.addEventListener('click', openDirectSaleModal);
+
+    const btnExportSalesCsv = document.getElementById('btn-export-sales-csv');
+    if (btnExportSalesCsv) btnExportSalesCsv.addEventListener('click', exportFilteredSalesCSV);
+
+    document.querySelectorAll('.btn-sales-period').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const period = btn.dataset.salesPeriod;
+        document.querySelectorAll('.btn-sales-period').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.salesPeriod = period;
+
+        const customBox = document.getElementById('sales-custom-range-inputs');
+        if (customBox) customBox.style.display = period === 'custom' ? 'flex' : 'none';
+        if (period !== 'custom') renderSalesModule();
+      });
+    });
+
+    const btnApplySalesRange = document.getElementById('btn-apply-sales-custom-range');
+    if (btnApplySalesRange) {
+      btnApplySalesRange.addEventListener('click', () => {
+        const from = document.getElementById('sales-range-from')?.value;
+        const to = document.getElementById('sales-range-to')?.value;
+        if (!from || !to) {
+          showToast("Selecciona las fechas 'Desde' y 'Hasta'.", "info");
+          return;
+        }
+        state.salesCustomFrom = from;
+        state.salesCustomTo = to;
+        state.salesPeriod = 'custom';
+        renderSalesModule();
+        showToast(`Ventas filtradas del ${formatDateVE(from)} al ${formatDateVE(to)}`, "info");
+      });
+    }
+
+    document.querySelectorAll('[data-sales-channel]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-sales-channel]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.salesChannel = btn.dataset.salesChannel;
+        renderSalesModule();
+      });
+    });
+
+    const toggleVoided = document.getElementById('sales-toggle-voided');
+    if (toggleVoided) {
+      toggleVoided.addEventListener('change', (e) => {
+        state.salesShowVoided = !!e.target.checked;
+        renderSalesModule();
+      });
+    }
+
+    const salesSearch = document.getElementById('sales-search-input');
+    if (salesSearch) {
+      salesSearch.addEventListener('input', (e) => {
+        state.salesSearch = e.target.value;
+        renderSalesModule();
+      });
+    }
+
+    // Modal Venta Directa
+    const dsClientSelect = document.getElementById('ds-client-select');
+    if (dsClientSelect) {
+      dsClientSelect.addEventListener('change', () => {
+        const val = dsClientSelect.value;
+        const nameEl = document.getElementById('ds-client-name');
+        const phoneEl = document.getElementById('ds-client-phone');
+        const salonEl = document.getElementById('ds-client-salon');
+        if (!val) return;
+        const cli = (state.clients || []).find(c => (c.id || c.telefono || c.nombre) === val);
+        if (cli) {
+          if (nameEl) nameEl.value = cli.nombre || '';
+          if (phoneEl) phoneEl.value = cli.telefono || '';
+          if (salonEl) salonEl.value = [cli.salonNegocio, cli.zonaMaracaibo].filter(Boolean).join(' · ');
+        }
+      });
+    }
+
+    const dsProdFilter = document.getElementById('ds-prod-filter');
+    if (dsProdFilter) {
+      dsProdFilter.addEventListener('input', (e) => populateDirectSaleProducts(e.target.value));
+    }
+
+    const dsProdSelect = document.getElementById('ds-prod-select');
+    if (dsProdSelect) dsProdSelect.addEventListener('change', handleDirectSaleProductChange);
+
+    const btnDsAdd = document.getElementById('btn-ds-add-item');
+    if (btnDsAdd) btnDsAdd.addEventListener('click', handleAddDirectSaleCatalogItem);
+
+    const btnToggleDsCustom = document.getElementById('btn-toggle-ds-custom');
+    if (btnToggleDsCustom) {
+      btnToggleDsCustom.addEventListener('click', () => {
+        const box = document.getElementById('ds-custom-item-box');
+        if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+      });
+    }
+
+    const btnDsAddCustom = document.getElementById('btn-ds-add-custom');
+    if (btnDsAddCustom) btnDsAddCustom.addEventListener('click', handleAddDirectSaleCustomItem);
+
+    const formDirectSale = document.getElementById('form-direct-sale');
+    if (formDirectSale) formDirectSale.addEventListener('submit', handleSaveDirectSale);
+
+    // Puente desde Modal Finanzas -> Registro de Ventas
+    const btnFinBridge = document.getElementById('btn-fin-bridge-to-sale');
+    if (btnFinBridge) {
+      btnFinBridge.addEventListener('click', () => {
+        const mFin = document.getElementById('modal-finance-entry');
+        if (mFin) mFin.style.display = 'none';
+        const salesTab = document.querySelector('[data-tab="admin-sales"]');
+        if (salesTab) salesTab.click();
+        openDirectSaleModal();
+      });
+    }
 
     // Filtros de Pedidos
     document.querySelectorAll('[data-order-filter]').forEach(btn => {
@@ -1946,11 +3110,11 @@
       });
     });
 
-    // Filtros de Período Contable en Finanzas
-    document.querySelectorAll('.btn-filter-date').forEach(btn => {
+    // Filtros de Período Contable en Finanzas (exclusivo de Finanzas)
+    document.querySelectorAll('.btn-filter-date:not(.btn-sales-period)').forEach(btn => {
       btn.addEventListener('click', () => {
         const period = btn.dataset.period;
-        document.querySelectorAll('.btn-filter-date').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.btn-filter-date:not(.btn-sales-period)').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         state.financeDatePeriod = period;
 
@@ -1988,15 +3152,6 @@
         if (m) m.style.display = 'none';
       });
     });
-
-    // Mostrador Rápido
-    const formExpress = document.getElementById('form-express-order');
-    if (formExpress) formExpress.addEventListener('submit', handleProcessExpressOrder);
-
-    const selProd = document.getElementById('pos-select-product');
-    if (selProd) selProd.addEventListener('change', updateExpressTotal);
-    const qtyProd = document.getElementById('pos-quantity');
-    if (qtyProd) qtyProd.addEventListener('input', updateExpressTotal);
 
     // Formularios
     const btnNewProd = document.getElementById('btn-new-product');
@@ -2109,31 +3264,25 @@
     }
 
     // Finanzas Modal
-    const btnNewFin = document.getElementById('btn-new-finance-entry');
-    if (btnNewFin) {
-      btnNewFin.addEventListener('click', () => {
-        const form = document.getElementById('form-finance-entry');
-        if (form) form.reset();
-        document.getElementById('fin-date').value = new Date().toISOString().split('T')[0];
-        populateFinanceClientSelect();
-        const clientSec = document.getElementById('fin-client-section');
-        if (clientSec) clientSec.style.display = 'block';
-        document.getElementById('modal-finance-entry').style.display = 'flex';
-      });
+    function openFinanceEntryModal() {
+      const form = document.getElementById('form-finance-entry');
+      if (form) form.reset();
+      const finDate = document.getElementById('fin-date');
+      if (finDate) finDate.value = getLocalDateISO();
+      populateFinanceClientSelect();
+      const clientSec = document.getElementById('fin-client-section');
+      if (clientSec) clientSec.style.display = 'block';
+      document.getElementById('modal-finance-entry').style.display = 'flex';
     }
 
+    const btnNewFin = document.getElementById('btn-new-finance-entry');
+    if (btnNewFin) btnNewFin.addEventListener('click', openFinanceEntryModal);
+
     const btnDashNewMov = document.getElementById('btn-dash-new-movement');
-    if (btnDashNewMov) {
-      btnDashNewMov.addEventListener('click', () => {
-        const form = document.getElementById('form-finance-entry');
-        if (form) form.reset();
-        document.getElementById('fin-date').value = new Date().toISOString().split('T')[0];
-        populateFinanceClientSelect();
-        const clientSec = document.getElementById('fin-client-section');
-        if (clientSec) clientSec.style.display = 'block';
-        document.getElementById('modal-finance-entry').style.display = 'flex';
-      });
-    }
+    if (btnDashNewMov) btnDashNewMov.addEventListener('click', openFinanceEntryModal);
+
+    const btnDashQuickMov = document.getElementById('btn-dash-quick-movement');
+    if (btnDashQuickMov) btnDashQuickMov.addEventListener('click', openFinanceEntryModal);
 
     const btnToggleQuick = document.getElementById('btn-toggle-quick-client');
     if (btnToggleQuick) {
@@ -2219,6 +3368,7 @@
         const rzPmBs = document.getElementById('rz-pm-bs').textContent;
         const rzPmUsd = document.getElementById('rz-pm-usd').textContent;
         const rzBinance = document.getElementById('rz-binance-usd') ? document.getElementById('rz-binance-usd').textContent : '$0.00';
+        const rzZelle = document.getElementById('rz-zelle-usd') ? document.getElementById('rz-zelle-usd').textContent : '$0.00';
         const rzSales = document.getElementById('rz-total-sales').textContent;
         const rzExp = document.getElementById('rz-total-expenses').textContent;
         const rzNet = document.getElementById('rz-net-balance').textContent;
@@ -2228,7 +3378,8 @@
           `📅 *Fecha:* ${rzDate}\n\n` +
           `💵 *Efectivo $:* ${rzCash}\n` +
           `📲 *Pago Móvil Bs:* ${rzPmBs} (${rzPmUsd})\n` +
-          `🟡 *Binance Pay ($):* ${rzBinance}\n\n` +
+          `🟡 *Binance Pay ($):* ${rzBinance}\n` +
+          `🏦 *Zelle ($):* ${rzZelle}\n\n` +
           `📈 *Total Ventas:* ${rzSales}\n` +
           `📤 *Total Gastos:* ${rzExp}\n` +
           `💰 *Saldo Neto:* ${rzNet}\n\n` +
@@ -2271,16 +3422,9 @@
     const btnForceSync = document.getElementById('btn-force-cloud-sync');
     if (btnForceSync) {
       btnForceSync.addEventListener('click', async () => {
-        const res = await syncWithSheets('get_all_data');
-        if (res.success && res.data) {
-          if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
-            state.products = res.data.inventario.map(normalizeSheetProduct).filter(Boolean);
-          }
-          if (Array.isArray(res.data.pedidos) && res.data.pedidos.length > 0) state.orders = res.data.pedidos;
-          if (Array.isArray(res.data.finanzas) && res.data.finanzas.length > 0) state.finances = res.data.finanzas;
-          saveState();
-          renderAllAdminModules();
-          showToast("☁️ ¡Base de datos traída desde Google Sheets + Drive!", "success");
+        const ok = await syncCatalogFromCloudAdmin(false);
+        if (!ok) {
+          showToast("⚠️ No se pudo conectar con Google Sheets en este momento.", "error");
         }
       });
     }
@@ -2770,6 +3914,7 @@
           if (showFeedback) {
             showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveRate.toFixed(2)} / $`, 'success');
           }
+          if (state.adminTab === 'admin-sales') renderSalesModule();
           if (state.adminTab === 'admin-finances') renderFinancesTable();
           if (state.adminTab === 'admin-orders') renderAdminOrders();
           if (state.adminTab === 'admin-quotes') renderAdminQuotes();
