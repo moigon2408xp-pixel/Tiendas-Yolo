@@ -1236,7 +1236,7 @@
               </div>
             ` : ''}
 
-            <div class="product-price-row">
+            <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${p.id}', true); }" title="">
               <div class="price-usd-group">
                 <span class="price-usd">$${priceUSD.toFixed(2)}</span>
                 <span class="price-bcv-tag">BCV</span>
@@ -2511,8 +2511,7 @@
     '.social-hub-btn .hub-title',
     '.social-hub-btn .hub-sub',
     '.product-title',
-    '.product-desc',
-    '.price-usd'
+    '.product-desc'
   ].join(', ');
 
   function toggleLiveEditMode() {
@@ -2621,7 +2620,7 @@
     } catch (e) { }
   }
 
-  function openEditProduct(prodId) {
+  function openEditProduct(prodId, focusPrice = false) {
     const prod = state.products.find(p => p.id === prodId);
     if (!prod) return;
 
@@ -2649,6 +2648,9 @@
     }
     
     document.getElementById('modal-product-editor').style.display = 'flex';
+    if (focusPrice && pePriceInp) {
+      setTimeout(() => { pePriceInp.focus(); pePriceInp.select(); }, 80);
+    }
   }
 
   function renderEditorTones(tonesList) {
@@ -2911,9 +2913,14 @@
     }
 
     saveData();
+    refreshCartPricesFromCatalog();
     renderCategories();
     renderProducts();
+    updateCartUI();
     document.getElementById('modal-product-editor').style.display = 'none';
+    if (cost > price) {
+      showToast(`⚠️ Ojo: el Costo Compra ($${cost.toFixed(2)}) es mayor que el Precio Venta Base ($${price.toFixed(2)}).`, "error");
+    }
     showToast(`☁️ Guardando "${name}" en la nube...`, "info");
 
     if (targetProd) {
@@ -2922,10 +2929,13 @@
         const idx = state.products.findIndex(p => p.id === targetProd.id);
         if (idx >= 0) state.products[idx] = res.data.product;
         saveData();
+        refreshCartPricesFromCatalog();
         renderProducts();
-        showToast(`☁️ ¡"${name}" guardado permanentemente en la nube (${sku})!`, "success");
+        updateCartUI();
+        const pubBcv = getPublicBcvPrice(res.data.product.precioUSD);
+        showToast(`☁️ ¡"${name}" guardado en la nube! Público: $${pubBcv.toFixed(2)} BCV`, "success");
       } else {
-        showToast(`💾 Guardado local (${sku}). Actualiza Code.gs para sincronizar en la nube.`, "info");
+        showToast(`💾 Guardado local (${sku}). Verifica conexión con Google Sheets.`, "info");
       }
     }
   }
