@@ -5915,3 +5915,225 @@ body.theme-dark .ds-section-heading {
     padding: 9px 12px;
   }
 }
+
+/* ============================================================================
+   PANEL DE TASAS DE REFERENCIA (BCV $ / € / BINANCE) & TASA FIJA TIENDA (v21)
+   ============================================================================ */
+.rates-strip-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-rose);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.rates-strip-items {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+
+.rate-ref-chip {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 118px;
+  gap: 1px;
+}
+
+.rate-ref-chip strong {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.rate-chip-lbl {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.rate-chip-sub {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #471431;
+}
+
+.rate-ref-chip.chip-bcv-usd { border-left: 3px solid #0284c7; }
+.rate-ref-chip.chip-bcv-eur { border-left: 3px solid #7c3aed; }
+.rate-ref-chip.chip-binance { border-left: 3px solid #d97706; }
+.rate-ref-chip.chip-fixed-active {
+  background: linear-gradient(135deg, #f7e4ee 0%, #e7c2d3 100%);
+  border: 1px solid rgba(203, 91, 149, 0.45);
+  border-left: 4px solid #cb5b95;
+}
+.rate-ref-chip.chip-fixed-active .rate-chip-lbl,
+.rate-ref-chip.chip-fixed-active strong {
+  color: #471431;
+}
+
+.rates-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rates-control-card {
+  border: 1.5px solid rgba(203, 91, 149, 0.38) !important;
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-subtle) 100%) !important;
+}
+
+.rates-card-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.rates-ref-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.rate-ref-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: relative;
+  overflow: hidden;
+}
+
+.rate-ref-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+}
+.rate-ref-card.ref-usd::before { background: #0284c7; }
+.rate-ref-card.ref-eur::before { background: #7c3aed; }
+.rate-ref-card.ref-bin::before { background: #f59e0b; }
+
+.rate-ref-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.rate-ref-pill {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--ty-primary);
+}
+
+.rate-ref-card-val {
+  font-size: 1.38rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.rate-ref-card-foot {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.rates-policy-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-rose);
+  border-radius: var(--radius-md);
+  padding: 16px;
+}
+
+.rates-quick-copy-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.rates-preview-panel {
+  margin-top: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.rates-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--text-main);
+  margin-bottom: 10px;
+}
+
+.prod-bcv-preview-bar {
+  background: linear-gradient(135deg, rgba(231, 194, 211, 0.4), rgba(213, 133, 172, 0.2));
+  border: 1px solid rgba(203, 91, 149, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 0.8rem;
+  color: #471431;
+}
+
+body.theme-dark .rate-ref-chip.chip-fixed-active {
+  background: linear-gradient(135deg, #3c1830 0%, #552344 100%);
+  border-color: rgba(231, 194, 211, 0.4);
+}
+body.theme-dark .rate-ref-chip.chip-fixed-active .rate-chip-lbl,
+body.theme-dark .rate-ref-chip.chip-fixed-active strong,
+body.theme-dark .rate-ref-chip.chip-fixed-active .rate-chip-sub {
+  color: #fce7f3;
+}
+body.theme-dark .prod-bcv-preview-bar {
+  background: rgba(213, 133, 172, 0.16);
+  color: #fce7f3;
+}
+
+@media (max-width: 768px) {
+  .rates-ref-grid {
+    grid-template-columns: 1fr;
+  }
+  .rate-ref-chip {
+    flex: 1 1 44%;
+    min-width: 125px;
+  }
+  .rates-strip-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
