@@ -1634,6 +1634,9 @@
         stockLabel = 'Stock Bajo';
       }
 
+      const marginColor = marginUSD >= 0 ? '#10b981' : '#ef4444';
+      const marginSign = marginUSD >= 0 ? '+' : '-';
+      const marginAbs = Math.abs(marginUSD).toFixed(2);
       return `
         <tr>
           <td>
@@ -1657,7 +1660,7 @@
             <div style="font-size:0.72rem; color:var(--text-secondary);">${formatBsVE(pr.bsAmount)}</div>
           </td>
           <td style="white-space:nowrap;">$${costUsd.toFixed(2)}</td>
-          <td style="white-space:nowrap;"><strong style="color:#10b981;">+$${marginUSD.toFixed(2)} (${marginPct}%)</strong></td>
+          <td style="white-space:nowrap;"><strong style="color:${marginColor};">${marginSign}$${marginAbs} (${marginPct}%)</strong></td>
           <td>
             <div style="display:flex; align-items:center; gap:6px;">
               <button class="btn-micro" data-action="stock-dec" data-id="${prod.id}">-</button>
@@ -2825,7 +2828,7 @@
     modal.style.display = 'flex';
   }
 
-  function handleSaveProduct(e) {
+  async function handleSaveProduct(e) {
     e.preventDefault();
     const id = document.getElementById('prod-id').value;
     const name = document.getElementById('prod-name').value.trim();
@@ -2889,12 +2892,38 @@
 
     saveState();
     renderInventoryTable();
+    renderRatesLivePreview();
+    renderAdminDashboard();
+
+    const submitBtn = e.target && e.target.querySelector ? e.target.querySelector('button[type="submit"]') : null;
+    const prevBtnTxt = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '☁️ Guardando...';
+    }
+
+    let cloudOk = false;
     if (state.config.sheetsApiUrl && savedObj) {
-      syncWithSheets('save_product', savedObj);
+      const res = await syncWithSheets('save_product', savedObj, true);
+      cloudOk = !!(res && res.success);
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = prevBtnTxt || 'Guardar Insumo';
     }
 
     document.getElementById('modal-product-entry').style.display = 'none';
-    showToast(`Insumo guardado con SKU único: ${sku}`, "success");
+    const pr = computePublicBcvPrice(price);
+    if (cost > price) {
+      showToast(`Ojo: tu Costo Compra ($${cost.toFixed(2)}) quedó mayor que el Precio Venta Base ($${price.toFixed(2)}).`, "error");
+    }
+    showToast(
+      cloudOk
+        ? `☁️ "${name}" guardado en la nube · Público: $${pr.publishedBcv.toFixed(2)} BCV (${formatBsVE(pr.bsAmount)})`
+        : `Guardado local (${sku}) · Público: $${pr.publishedBcv.toFixed(2)} BCV`,
+      "success"
+    );
   }
 
   // ============================================================================
