@@ -101,6 +101,218 @@
   }
 
   // ============================================================================
+  // MOTOR DE TASAS DE REFERENCIA (BCV $ / € / BINANCE) + TASA FIJA + REDONDEO
+  // ============================================================================
+  function applyPriceRounding(val, mode = 'ceil_half') {
+    const n = Math.max(0, Number(val) || 0);
+    if (n <= 0) return 0;
+    const clean = Math.round(n * 10000) / 10000;
+    switch (mode) {
+      case 'ceil_int': return Math.ceil(clean);
+      case 'round_int': return Math.max(1, Math.round(clean));
+      case 'round_half': return Math.round(clean * 2) / 2;
+      case 'exact': return Math.round(clean * 100) / 100;
+      case 'ceil_half':
+      default:
+        return Math.ceil(clean * 2) / 2;
+    }
+  }
+
+  function getPricingContext(overrides = null) {
+    const cfg = state.config || {};
+    const bcvUsd = Number((overrides && overrides.rateBCV) || cfg.rateBCV || 939.56);
+    const bcvEur = Number((overrides && overrides.rateBCVEuro) || cfg.rateBCVEuro || 0);
+    const binance = Number((overrides && overrides.rateBinance) || cfg.rateBinance || 0);
+    const fixedRate = Number((overrides && overrides.tasaFijaTienda !== undefined) ? overrides.tasaFijaTienda : (cfg.tasaFijaTienda || 0));
+    const mode = (overrides && overrides.pricingMode) || cfg.pricingMode || (fixedRate > 0 ? 'manual' : 'auto_binance');
+    const rounding = (overrides && overrides.priceRoundingMode) || cfg.priceRoundingMode || 'ceil_half';
+
+    let activeTargetRate = bcvUsd;
+    if (mode === 'manual' && fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (mode === 'auto_binance' && binance > 0) {
+      activeTargetRate = binance;
+    } else if (mode === 'bcv_direct') {
+      activeTargetRate = bcvUsd;
+    } else if (fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (binance > 0) {
+      activeTargetRate = binance;
+    }
+
+    const ratio = (bcvUsd > 0 && activeTargetRate > bcvUsd) ? (activeTargetRate / bcvUsd) : 1;
+    const spreadPct = (ratio - 1) * 100;
+    return { bcvUsd, bcvEur, binance, fixedRate, mode, rounding, activeTargetRate, ratio, spreadPct };
+  }
+
+  function computePublicBcvPrice(baseUsd, overrides = null) {
+    const base = Math.max(0, Number(baseUsd) || 0);
+    const ctx = getPricingContext(overrides);
+    const exactBcv = base * ctx.ratio;
+    const publishedBcv = ctx.ratio > 1.0001
+      ? applyPriceRounding(exactBcv, ctx.rounding)
+      : (Math.round(base * 100) / 100);
+    const bsAmount = publishedBcv * ctx.bcvUsd;
+    return { baseUsd: base, exactBcv, publishedBcv, bsAmount, ctx };
+  }
+
+  function computeRealProfitFromBcvTotal(totalBcvUsd, costoBaseUsd) {
+    const ctx = getPricingContext();
+    const totalBs = Number(totalBcvUsd || 0) * ctx.bcvUsd;
+    const realRevUsd = (ctx.activeTargetRate > 0 && ctx.ratio > 1.0001)
+      ? (totalBs / ctx.activeTargetRate)
+      : Number(totalBcvUsd || 0);
+    return realRevUsd - Number(costoBaseUsd || 0);
+  }
+
+  function getRoundingShortLabel(mode) {
+    if (mode === 'ceil_int') return 'Redondeo ↑ $1';
+    if (mode === 'round_int') return 'Redondeo $1';
+    if (mode === 'round_half') return 'Redondeo $0.50';
+    if (mode === 'exact') return 'Exacto';
+    return 'Redondeo ↑ $0.50';
+  }
+
+  function renderRatesReferenceUI() {
+    const ctx = getPricingContext();
+    const fmt = (v) => v > 0 ? formatBsVE(v) : 'Consultando...';
+
+    // Dashboard strip
+    const dUsd = document.getElementById('dash-ref-bcv-usd');
+    if (dUsd) dUsd.textContent = fmt(ctx.bcvUsd);
+    const dEur = document.getElementById('dash-ref-bcv-eur');
+    if (dEur) dEur.textContent = fmt(ctx.bcvEur);
+    const dBin = document.getElementById('dash-ref-binance');
+    if (dBin) dBin.textContent = fmt(ctx.binance);
+
+    const dActLbl = document.getElementById('dash-active-rate-label');
+    const dActVal = document.getElementById('dash-active-rate-val');
+    const dActSub = document.getElementById('dash-active-rate-spread');
+    if (dActLbl) {
+      dActLbl.textContent = ctx.mode === 'manual' && ctx.fixedRate > 0
+        ? '🔒 Tasa Fija Tienda'
+        : (ctx.mode === 'bcv_direct' ? '💵 Modo 1:1 BCV' : '⚡ Ajuste Auto Binance');
+    }
+    if (dActVal) dActVal.textContent = fmt(ctx.activeTargetRate);
+    if (dActSub) {
+      dActSub.textContent = ctx.ratio > 1.0001
+        ? `+${ctx.spreadPct.toFixed(1)}% · ${getRoundingShortLabel(ctx.rounding)}`
+        : 'Sin brecha (1:1 BCV)';
+    }
+
+    // Config & Nube reference cards
+    const cUsd = document.getElementById('cfg-ref-bcv-usd');
+    if (cUsd) cUsd.textContent = fmt(ctx.bcvUsd);
+    const cEur = document.getElementById('cfg-ref-bcv-eur');
+    if (cEur) cEur.textContent = fmt(ctx.bcvEur);
+    const cBin = document.getElementById('cfg-ref-binance');
+    if (cBin) cBin.textContent = fmt(ctx.binance);
+
+    const updEl = document.getElementById('cfg-rates-updated-at');
+    if (updEl && state.config.ratesUpdatedLabel) {
+      updEl.textContent = `Actualizado: ${state.config.ratesUpdatedLabel} · tu tasa fija nunca se borra`;
+    }
+
+    renderRatesLivePreview();
+  }
+
+  function renderRatesLivePreview() {
+    const tbody = document.getElementById('rates-live-preview-tbody');
+    if (!tbody) return;
+
+    const modeEl = document.getElementById('cfg-pricing-mode');
+    const fixedEl = document.getElementById('cfg-fixed-rate-bs');
+    const roundEl = document.getElementById('cfg-price-rounding');
+
+    const overrides = {};
+    if (modeEl && modeEl.value) overrides.pricingMode = modeEl.value;
+    if (fixedEl) overrides.tasaFijaTienda = parseFloat(String(fixedEl.value || '0').replace(',', '.')) || 0;
+    if (roundEl && roundEl.value) overrides.priceRoundingMode = roundEl.value;
+
+    const ctx = getPricingContext(overrides);
+    const badge = document.getElementById('cfg-rates-factor-badge');
+    if (badge) {
+      badge.textContent = ctx.ratio > 1.0001
+        ? `Ajuste: +${ctx.spreadPct.toFixed(1)}% (Tasa ${ctx.activeTargetRate.toFixed(2)} ÷ BCV ${ctx.bcvUsd.toFixed(2)})`
+        : `Sin recargo (1:1 BCV · Bs. ${ctx.bcvUsd.toFixed(2)})`;
+    }
+
+    const sampleProds = (state.products || []).slice(0, 6);
+    if (sampleProds.length === 0) {
+      const demo = computePublicBcvPrice(25, overrides);
+      tbody.innerHTML = `
+        <tr>
+          <td>Ejemplo (Lámpara $25 Base)</td>
+          <td>$25.00</td>
+          <td>$${demo.exactBcv.toFixed(2)} BCV</td>
+          <td><strong style="color:var(--ty-primary);">$${demo.publishedBcv.toFixed(2)} BCV</strong></td>
+          <td><strong>${formatBsVE(demo.bsAmount)}</strong></td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = sampleProds.map(p => {
+      const pr = computePublicBcvPrice(p.precioUSD, overrides);
+      return `
+        <tr>
+          <td><strong>${escapeHtmlAdmin(p.nombre)}</strong></td>
+          <td>$${pr.baseUsd.toFixed(2)}</td>
+          <td style="color:var(--text-muted);">$${pr.exactBcv.toFixed(2)}</td>
+          <td><strong style="color:var(--ty-primary); font-size:0.9rem;">$${pr.publishedBcv.toFixed(2)} BCV</strong></td>
+          <td><strong>${formatBsVE(pr.bsAmount)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function updateProductBcvLivePreview() {
+    const bar = document.getElementById('prod-bcv-live-preview');
+    const inp = document.getElementById('prod-price-usd');
+    if (!bar || !inp) return;
+    const base = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+    const pr = computePublicBcvPrice(base);
+    bar.innerHTML = `💡 En la tienda pública se mostrará ajustado a: <strong>$${pr.publishedBcv.toFixed(2)} BCV</strong> (${formatBsVE(pr.bsAmount)} · ${getRoundingShortLabel(pr.ctx.rounding)})`;
+  }
+
+  async function saveRatesPolicyToCloud() {
+    const mode = document.getElementById('cfg-pricing-mode')?.value || 'manual';
+    const fixedRaw = parseFloat(String(document.getElementById('cfg-fixed-rate-bs')?.value || '0').replace(',', '.')) || 0;
+    const rounding = document.getElementById('cfg-price-rounding')?.value || 'ceil_half';
+
+    if (mode === 'manual' && fixedRaw <= 0) {
+      showToast('Escribe una Tasa Fija en Bs mayor a 0 (ej. 1100) o elige modo Automático.', 'error');
+      return;
+    }
+
+    state.config.pricingMode = mode;
+    state.config.tasaFijaTienda = fixedRaw;
+    state.config.priceRoundingMode = rounding;
+    saveState();
+    renderAllAdminModules();
+
+    const ctx = getPricingContext();
+    showToast(`Tasa de tienda guardada (${formatBsVE(ctx.activeTargetRate)} · ${getRoundingShortLabel(rounding)}). Sincronizando nube...`, 'success');
+
+    if (state.config.sheetsApiUrl) {
+      const jobs = [
+        syncWithSheets('update_config', { key: 'pricingMode', value: mode }, true),
+        syncWithSheets('update_config', { key: 'tasaFijaTienda', value: fixedRaw }, true),
+        syncWithSheets('update_config', { key: 'priceRoundingMode', value: rounding }, true),
+        syncWithSheets('update_config', { key: 'rateBCV', value: Number(state.config.rateBCV || 939.56) }, true)
+      ];
+      if (Number(state.config.rateBCVEuro) > 0) {
+        jobs.push(syncWithSheets('update_config', { key: 'rateBCVEuro', value: Number(state.config.rateBCVEuro) }, true));
+      }
+      if (Number(state.config.rateBinance) > 0) {
+        jobs.push(syncWithSheets('update_config', { key: 'rateBinance', value: Number(state.config.rateBinance) }, true));
+      }
+      await Promise.all(jobs).catch(() => {});
+      showToast('☁️ Tasa Fija y Redondeo sincronizados en la tienda pública.', 'success');
+    }
+  }
+
+  // ============================================================================
   // CÓDIGOS SKU ÚNICOS E IRREPETIBLES POR PRODUCTO
   // ============================================================================
   const SKU_CATEGORY_PREFIXES = {
@@ -252,7 +464,22 @@
       state.config.adminPin = '2026';
     }
     if (!state.config.rateBCV) {
-      state.config.rateBCV = 887.30;
+      state.config.rateBCV = 939.56;
+    }
+    if (!state.config.rateBCVEuro) {
+      state.config.rateBCVEuro = 1013.59;
+    }
+    if (!state.config.rateBinance) {
+      state.config.rateBinance = 1061.26;
+    }
+    if (state.config.tasaFijaTienda === undefined) {
+      state.config.tasaFijaTienda = 0;
+    }
+    if (!state.config.pricingMode) {
+      state.config.pricingMode = Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance';
+    }
+    if (!state.config.priceRoundingMode) {
+      state.config.priceRoundingMode = 'ceil_half';
     }
 
     // Seed de Manicuristas / CRM si está vacío para dar valor inmediato (solo primera vez)
@@ -596,6 +823,16 @@
         const cloudClients = res.data.clientes.map(normalizeSheetClient).filter(Boolean);
         state.clients = mergeRecordsById(state.clients, cloudClients, c => (c.telefono || c.id || c.nombre).replace(/\D/g, '') || c.id);
       }
+      if (res.data.config && typeof res.data.config === 'object') {
+        const cc = res.data.config;
+        if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
+        if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
+          state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
+        }
+        if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+        if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
+        if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
+      }
       saveState();
       renderAllAdminModules();
       if (!silent) showToast('☁️ Inventario, ventas, caja y clientas sincronizados desde la nube.', 'success');
@@ -654,6 +891,7 @@
   // RENDERIZADO DE TODOS LOS MÓDULOS
   // ============================================================================
   function renderAllAdminModules() {
+    renderRatesReferenceUI();
     renderAdminDashboard();
     renderSalesModule();
     renderAdminOrders();
@@ -1380,8 +1618,11 @@
     }
 
     tbody.innerHTML = filtered.map(prod => {
-      const marginUSD = prod.precioUSD - (prod.costoUSD || 0);
-      const marginPct = prod.precioUSD > 0 ? ((marginUSD / prod.precioUSD) * 100).toFixed(0) : 0;
+      const baseUsd = Number(prod.precioUSD || 0);
+      const costUsd = Number(prod.costoUSD || 0);
+      const pr = computePublicBcvPrice(baseUsd);
+      const marginUSD = baseUsd - costUsd;
+      const marginPct = baseUsd > 0 ? ((marginUSD / baseUsd) * 100).toFixed(0) : 0;
       
       let stockColor = '#10b981';
       let stockLabel = 'Normal';
@@ -1397,7 +1638,7 @@
         <tr>
           <td>
             <div style="display:flex; align-items:center; gap:8px;">
-              <img src="${prod.imagenURL || 'assets/logo-yolo.png'}" style="width:36px; height:36px; border-radius:6px; object-fit:cover; border:1px solid var(--border-light);" onerror="this.src='assets/logo-yolo.png'">
+              <img src="${prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
               <div>
                 <strong>${prod.nombre}</strong>
                 <div style="font-size:0.74rem; color:var(--text-muted);">${prod.unidad || 'Unidad'}</div>
@@ -1410,9 +1651,13 @@
               ${prod.sku || '-'}
             </span>
           </td>
-          <td><strong>$${prod.precioUSD.toFixed(2)}</strong></td>
-          <td>$${(prod.costoUSD || 0).toFixed(2)}</td>
-          <td><strong style="color:#10b981;">+$${marginUSD.toFixed(2)} (${marginPct}%)</strong></td>
+          <td style="white-space:nowrap;"><strong>$${baseUsd.toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;">
+            <strong style="color:var(--ty-primary);">$${pr.publishedBcv.toFixed(2)} BCV</strong>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">${formatBsVE(pr.bsAmount)}</div>
+          </td>
+          <td style="white-space:nowrap;">$${costUsd.toFixed(2)}</td>
+          <td style="white-space:nowrap;"><strong style="color:#10b981;">+$${marginUSD.toFixed(2)} (${marginPct}%)</strong></td>
           <td>
             <div style="display:flex; align-items:center; gap:6px;">
               <button class="btn-micro" data-action="stock-dec" data-id="${prod.id}">-</button>
@@ -1642,6 +1887,7 @@
     document.getElementById('print-quote-grand-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
     document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandTotalBs);
 
+    updateProductBcvLivePreview();
     modal.style.display = 'flex';
   }
 
@@ -1702,6 +1948,7 @@
     document.getElementById('rz-net-balance').textContent = `$${netBalanceUSD.toFixed(2)}`;
     document.getElementById('rz-net-bs').textContent = formatBsVE(netBalanceBs);
 
+    updateProductBcvLivePreview();
     modal.style.display = 'flex';
   }
 
@@ -1820,8 +2067,8 @@
       return s + (units || 1);
     }, 0);
     const totalCostUSD = activeFiltered.reduce((s, o) => s + computeSaleCostUSD(o), 0);
-    const totalProfitUSD = totalUSD - totalCostUSD;
-    const marginPct = totalUSD > 0 ? ((totalProfitUSD / totalUSD) * 100).toFixed(1) : '0';
+    const totalProfitUSD = computeRealProfitFromBcvTotal(totalUSD, totalCostUSD);
+    const marginPct = totalUSD > 0 ? ((totalProfitUSD / (totalProfitUSD + totalCostUSD || totalUSD)) * 100).toFixed(1) : '0';
     const avgTicket = activeFiltered.length > 0 ? (totalUSD / activeFiltered.length) : 0;
 
     const elTotalUsd = document.getElementById('sales-kpi-total-usd');
@@ -1885,7 +2132,7 @@
       const saleUsd = Number(sale.totalUSD || 0);
       const saleBs = saleUsd * rate;
       const saleCost = computeSaleCostUSD(sale);
-      const saleProfit = saleUsd - saleCost;
+      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, saleCost);
       const itemsHtml = (sale.items || []).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
@@ -1936,7 +2183,7 @@
       const voided = isSaleVoided(sale);
       const saleUsd = Number(sale.totalUSD || 0);
       const saleBs = saleUsd * rate;
-      const saleProfit = saleUsd - computeSaleCostUSD(sale);
+      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, computeSaleCostUSD(sale));
       const itemsHtml = (sale.items || []).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
@@ -2157,8 +2404,10 @@
     sel.innerHTML = list.map(p => {
       const stockNum = Number(p.stockActual || 0);
       const stockLabel = stockNum <= 0 ? 'AGOTADO' : `Stock: ${stockNum}`;
-      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${Number(p.precioUSD || 0)}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
-        ${escapeHtmlAdmin(p.nombre)} — $${Number(p.precioUSD || 0).toFixed(2)} BCV (${stockLabel})
+      const pr = computePublicBcvPrice(p.precioUSD);
+      const baseHint = pr.ctx.ratio > 1.0001 ? ` · Base $${pr.baseUsd.toFixed(2)}` : '';
+      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${pr.publishedBcv}" data-base="${pr.baseUsd}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
+        ${escapeHtmlAdmin(p.nombre)} — $${pr.publishedBcv.toFixed(2)} BCV (${stockLabel}${baseHint})
       </option>`;
     }).join('');
 
@@ -2174,7 +2423,8 @@
 
     const prod = (state.products || []).find(p => p.id === sel.value);
     if (prod) {
-      if (priceInput) priceInput.value = Number(prod.precioUSD || 0).toFixed(2);
+      const pr = computePublicBcvPrice(prod.precioUSD);
+      if (priceInput) priceInput.value = pr.publishedBcv.toFixed(2);
       if (toneWrap && toneSel) {
         if (Array.isArray(prod.colores) && prod.colores.length > 0) {
           toneSel.innerHTML = prod.colores.map(c => `<option value="${escapeHtmlAdmin(c.nombre)}">${escapeHtmlAdmin(c.nombre)}</option>`).join('');
@@ -2191,12 +2441,12 @@
   }
 
   function updateDirectSaleSummary() {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = Number(state.config.rateBCV || 939.56);
     const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
     const totalBs = totalUSD * rate;
     const totalUnits = currentSaleItems.reduce((s, it) => s + it.qty, 0);
     const totalCost = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
-    const profit = totalUSD - totalCost;
+    const profit = computeRealProfitFromBcvTotal(totalUSD, totalCost);
 
     const elUsd = document.getElementById('ds-summary-usd');
     if (elUsd) elUsd.textContent = `$${totalUSD.toFixed(2)}`;
@@ -2267,6 +2517,7 @@
     populateDirectSaleProducts('');
     renderDirectSaleItems();
 
+    updateProductBcvLivePreview();
     modal.style.display = 'flex';
   }
 
@@ -2570,6 +2821,7 @@
       if (delBtn) delBtn.style.display = 'none';
     }
 
+    updateProductBcvLivePreview();
     modal.style.display = 'flex';
   }
 
@@ -2777,7 +3029,16 @@
     const sheetsUrlInput = document.getElementById('cfg-sheets-api-url');
     if (sheetsUrlInput) sheetsUrlInput.value = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
     const rateInput = document.getElementById('cfg-rate-bcv');
-    if (rateInput) rateInput.value = state.config.rateBCV || 887.30;
+    if (rateInput) rateInput.value = Number(state.config.rateBCV || 939.56).toFixed(2);
+
+    // Panel de Tasas Referenciales y Tasa Fija de Tienda
+    const modeSel = document.getElementById('cfg-pricing-mode');
+    if (modeSel) modeSel.value = state.config.pricingMode || (Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance');
+    const fixedInp = document.getElementById('cfg-fixed-rate-bs');
+    if (fixedInp) fixedInp.value = Number(state.config.tasaFijaTienda || 0) > 0 ? Number(state.config.tasaFijaTienda).toFixed(2) : '';
+    const roundSel = document.getElementById('cfg-price-rounding');
+    if (roundSel) roundSel.value = state.config.priceRoundingMode || 'ceil_half';
+    renderRatesReferenceUI();
     const waInput = document.getElementById('cfg-whatsapp');
     if (waInput) waInput.value = state.config.whatsappNumber || '584146553430';
     const pinInput = document.getElementById('cfg-admin-pin');
@@ -2983,6 +3244,72 @@
         if (salesTab) salesTab.click();
       });
     }
+
+    // Panel de Tasas de Referencia & Tasa Fija Tienda
+    const btnDashRefRates = document.getElementById('btn-dash-refresh-rates');
+    if (btnDashRefRates) btnDashRefRates.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+
+    const btnCfgRefRates = document.getElementById('btn-cfg-refresh-rates');
+    if (btnCfgRefRates) btnCfgRefRates.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+
+    const btnDashCfgRates = document.getElementById('btn-dash-config-rates');
+    if (btnDashCfgRates) {
+      btnDashCfgRates.addEventListener('click', () => {
+        const cfgTab = document.querySelector('[data-tab="admin-settings"]');
+        if (cfgTab) cfgTab.click();
+        setTimeout(() => {
+          const card = document.getElementById('card-rates-control');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      });
+    }
+
+    ['cfg-pricing-mode', 'cfg-fixed-rate-bs', 'cfg-price-rounding'].forEach(elId => {
+      const el = document.getElementById(elId);
+      if (el) {
+        el.addEventListener('input', renderRatesLivePreview);
+        el.addEventListener('change', renderRatesLivePreview);
+      }
+    });
+
+    const btnCopyBin = document.getElementById('btn-copy-binance-to-fixed');
+    if (btnCopyBin) {
+      btnCopyBin.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBinance) > 0) inp.value = Number(state.config.rateBinance).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnCopyEur = document.getElementById('btn-copy-eur-to-fixed');
+    if (btnCopyEur) {
+      btnCopyEur.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBCVEuro) > 0) inp.value = Number(state.config.rateBCVEuro).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnCopyUsd = document.getElementById('btn-copy-usd-to-fixed');
+    if (btnCopyUsd) {
+      btnCopyUsd.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBCV) > 0) inp.value = Number(state.config.rateBCV).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnSaveRatesPolicy = document.getElementById('btn-save-rates-policy');
+    if (btnSaveRatesPolicy) btnSaveRatesPolicy.addEventListener('click', saveRatesPolicyToCloud);
+
+    const prodPriceInput = document.getElementById('prod-price-usd');
+    if (prodPriceInput) prodPriceInput.addEventListener('input', updateProductBcvLivePreview);
 
     // Módulo Registro de Ventas Efectivas
     const btnOpenDirectSale = document.getElementById('btn-open-direct-sale');
@@ -3655,12 +3982,13 @@
         const form = document.getElementById('form-create-quote');
         if (form) form.reset();
 
-        // Populate select with active products
+        // Populate select with active products (precio BCV redondeado)
         const selectProd = document.getElementById('qb-select-product');
         if (selectProd) {
-          selectProd.innerHTML = state.products.map(p => 
-            `<option value="${p.id}" data-name="${p.nombre}" data-price="${p.precioUSD}" data-cost="${p.costoUSD || 0}">${p.nombre} - $${p.precioUSD.toFixed(2)} (Costo: $${(p.costoUSD || 0).toFixed(2)})</option>`
-          ).join('');
+          selectProd.innerHTML = state.products.map(p => {
+            const pr = computePublicBcvPrice(p.precioUSD);
+            return `<option value="${p.id}" data-name="${escapeHtmlAdmin(p.nombre)}" data-price="${pr.publishedBcv}" data-cost="${p.costoUSD || 0}">${escapeHtmlAdmin(p.nombre)} - $${pr.publishedBcv.toFixed(2)} BCV (Base: $${pr.baseUsd.toFixed(2)} · Costo: $${(p.costoUSD || 0).toFixed(2)})</option>`;
+          }).join('');
         }
 
         renderQuoteBuilderItemsTable();
@@ -3879,59 +4207,119 @@
   }
 
   // =========================================================================
-  // CONSULTA EN TIEMPO REAL TASA OFICIAL BCV
+  // CONSULTA EN TIEMPO REAL TASAS REFERENCIALES (BCV $, BCV € Y BINANCE)
+  // Igual que Rectificadora Renacer: JAMÁS sobrescribe tasaFijaTienda
   // =========================================================================
   async function fetchLiveBcvRateAdmin(showFeedback = false) {
-    if (state.config.isManualRate && !showFeedback) {
-      const topRateEl = document.getElementById('topbar-bcv-rate');
-      if (topRateEl) topRateEl.textContent = `Bs. ${Number(state.config.rateBCV || 887.30).toFixed(2)}`;
-      return;
-    }
-    try {
-      const topRateEl = document.getElementById('topbar-bcv-rate');
-      const pillEl = document.getElementById('topbar-bcv-pill');
-      if (showFeedback && pillEl) {
-        pillEl.style.opacity = '0.6';
-      }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4500);
-      const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial", { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const liveRate = Number(data.promedio);
-        if (liveRate > 0) {
-          state.config.rateBCV = liveRate;
-          state.config.rateLastUpdated = new Date().toISOString();
-          state.config.isManualRate = false;
-          saveState();
-          if (topRateEl) topRateEl.textContent = `Bs. ${liveRate.toFixed(2)}`;
-          const cfgRateInput = document.getElementById('cfg-rate-bcv');
-          if (cfgRateInput) cfgRateInput.value = liveRate.toFixed(2);
-          if (pillEl) pillEl.style.opacity = '1';
-          if (showFeedback) {
-            showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveRate.toFixed(2)} / $`, 'success');
-          }
-          if (state.adminTab === 'admin-sales') renderSalesModule();
-          if (state.adminTab === 'admin-finances') renderFinancesTable();
-          if (state.adminTab === 'admin-orders') renderAdminOrders();
-          if (state.adminTab === 'admin-quotes') renderAdminQuotes();
-          return;
-        }
-      }
-    } catch (err) {
-      console.warn("Tasa BCV obtenida de caché local:", err.message);
-    }
-
-    const fallbackRate = Number(state.config.rateBCV || 887.30);
     const topRateEl = document.getElementById('topbar-bcv-rate');
-    if (topRateEl) topRateEl.textContent = `Bs. ${fallbackRate.toFixed(2)}`;
     const pillEl = document.getElementById('topbar-bcv-pill');
+    if (showFeedback && pillEl) pillEl.style.opacity = '0.6';
+
+    try {
+      const [usdRes, eurRes, parRes] = await Promise.allSettled([
+        fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
+        fetch("https://ve.dolarapi.com/v1/euros/oficial", { cache: "no-cache" }),
+        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
+      ]);
+
+      let usdVal = 0;
+      let eurVal = 0;
+      let parVal = 0;
+
+      if (usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
+        try {
+          const d = await usdRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) usdVal = avg;
+        } catch (e) {}
+      }
+      if (usdVal <= 0) {
+        try {
+          const fb = await fetch("https://open.er-api.com/v6/latest/USD", { cache: "no-cache" });
+          if (fb.ok) {
+            const fd = await fb.json();
+            if (fd && fd.rates && Number(fd.rates.VES) > 0) usdVal = Number(fd.rates.VES);
+          }
+        } catch (e) {}
+      }
+
+      if (eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
+        try {
+          const d = await eurRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) eurVal = avg;
+        } catch (e) {}
+      }
+      if (eurVal <= 0) {
+        try {
+          const fb = await fetch("https://open.er-api.com/v6/latest/EUR", { cache: "no-cache" });
+          if (fb.ok) {
+            const fd = await fb.json();
+            if (fd && fd.rates && Number(fd.rates.VES) > 0) eurVal = Number(fd.rates.VES);
+          }
+        } catch (e) {}
+      }
+
+      if (parRes.status === 'fulfilled' && parRes.value && parRes.value.ok) {
+        try {
+          const d = await parRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) parVal = avg;
+        } catch (e) {}
+      }
+
+      let updatedAny = false;
+      if (usdVal > 0 && !state.config.isManualRate) {
+        state.config.rateBCV = Number(usdVal.toFixed(4));
+        updatedAny = true;
+      }
+      if (eurVal > 0) {
+        state.config.rateBCVEuro = Number(eurVal.toFixed(4));
+        updatedAny = true;
+      }
+      if (parVal > 0) {
+        state.config.rateBinance = Number(parVal.toFixed(4));
+        updatedAny = true;
+      }
+
+      if (updatedAny) {
+        state.config.rateLastUpdated = new Date().toISOString();
+        const now = new Date();
+        state.config.ratesUpdatedLabel = `${formatDateVE(now)} ${now.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}`;
+        saveState();
+      }
+
+      const activeBcv = Number(state.config.rateBCV || 939.56);
+      if (topRateEl) topRateEl.textContent = `Bs. ${activeBcv.toFixed(2)}`;
+      const cfgRateInput = document.getElementById('cfg-rate-bcv');
+      if (cfgRateInput) cfgRateInput.value = activeBcv.toFixed(2);
+      if (pillEl) pillEl.style.opacity = '1';
+
+      renderRatesReferenceUI();
+      if (state.adminTab === 'admin-inventory') renderInventoryTable();
+      if (state.adminTab === 'admin-sales') renderSalesModule();
+      if (state.adminTab === 'admin-finances') renderFinancesTable();
+      if (state.adminTab === 'admin-orders') renderAdminOrders();
+      if (state.adminTab === 'admin-quotes') renderAdminQuotes();
+
+      if (showFeedback) {
+        const ctx = getPricingContext();
+        const fixedNote = (ctx.mode === 'manual' && ctx.fixedRate > 0)
+          ? ` · Tu tasa fija sigue intacta (${formatBsVE(ctx.fixedRate)})`
+          : '';
+        showToast(`Referencias: BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fixedNote}`, 'success');
+      }
+      return;
+    } catch (err) {
+      console.warn("Tasas referenciales desde caché local:", err.message);
+    }
+
+    const fallbackRate = Number(state.config.rateBCV || 939.56);
+    if (topRateEl) topRateEl.textContent = `Bs. ${fallbackRate.toFixed(2)}`;
     if (pillEl) pillEl.style.opacity = '1';
+    renderRatesReferenceUI();
     if (showFeedback) {
-      showToast(`💵 Tasa BCV: Bs. ${fallbackRate.toFixed(2)} / $`, 'info');
+      showToast(`Tasa BCV en caché: Bs. ${fallbackRate.toFixed(2)} / $`, 'info');
     }
   }
 
