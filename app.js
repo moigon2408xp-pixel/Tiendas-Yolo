@@ -89,9 +89,20 @@
       } catch (e) {}
     }
     if (cloudData.config && typeof cloudData.config === 'object') {
+      const cc = cloudData.config;
       // Descuento por pago en divisas desactivado permanentemente a solicitud de la tienda
       state.config.cashDiscountPercent = 0;
+      if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
+      if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
+        state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
+      }
+      if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+      if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
+      if (Number(cc.rateBCVEuro) > 0) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
       saveData();
+      refreshCartPricesFromCatalog();
+      renderProducts();
+      updateCartUI();
     }
     return true;
   }
@@ -459,7 +470,12 @@
 
   const DEFAULT_CONFIG = {
     sheetsApiUrl: DEFAULT_SHEETS_URL,
-    rateBCV: 887.30,
+    rateBCV: 939.56,
+    rateBCVEuro: 1013.59,
+    rateBinance: 1061.26,
+    tasaFijaTienda: 0,
+    pricingMode: "auto_binance",
+    priceRoundingMode: "ceil_half",
     rateLastUpdated: new Date().toISOString(),
     whatsappNumber: "584146553430",
     deliveryFreeMinUSD: null,
@@ -473,6 +489,86 @@
     heroBgImage: "hero-banner-shelf.jpg",
     heroBgOpacity: 34
   };
+
+  // ============================================================================
+  // MOTOR DE AJUSTE BCV REDONDEADO (INVISIBLE AL CLIENTE · BASE BINANCE -> BCV)
+  // ============================================================================
+  function applyPriceRounding(val, mode = 'ceil_half') {
+    const n = Math.max(0, Number(val) || 0);
+    if (n <= 0) return 0;
+    const clean = Math.round(n * 10000) / 10000;
+    switch (mode) {
+      case 'ceil_int': return Math.ceil(clean);
+      case 'round_int': return Math.max(1, Math.round(clean));
+      case 'round_half': return Math.round(clean * 2) / 2;
+      case 'exact': return Math.round(clean * 100) / 100;
+      case 'ceil_half':
+      default:
+        return Math.ceil(clean * 2) / 2;
+    }
+  }
+
+  function getStorePricingContext() {
+    const cfg = state.config || {};
+    const bcvUsd = Number(cfg.rateBCV || 939.56);
+    const binance = Number(cfg.rateBinance || 0);
+    const fixedRate = Number(cfg.tasaFijaTienda || 0);
+    const mode = cfg.pricingMode || (fixedRate > 0 ? 'manual' : 'auto_binance');
+    const rounding = cfg.priceRoundingMode || 'ceil_half';
+
+    let activeTargetRate = bcvUsd;
+    if (mode === 'manual' && fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (mode === 'auto_binance' && binance > 0) {
+      activeTargetRate = binance;
+    } else if (mode === 'bcv_direct') {
+      activeTargetRate = bcvUsd;
+    } else if (fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (binance > 0) {
+      activeTargetRate = binance;
+    }
+
+    const ratio = (bcvUsd > 0 && activeTargetRate > bcvUsd) ? (activeTargetRate / bcvUsd) : 1;
+    return { bcvUsd, binance, fixedRate, mode, rounding, activeTargetRate, ratio };
+  }
+
+  function getPublicBcvPrice(baseUsd) {
+    const base = Math.max(0, Number(baseUsd) || 0);
+    const ctx = getStorePricingContext();
+    if (ctx.ratio > 1.0001) {
+      return applyPriceRounding(base * ctx.ratio, ctx.rounding);
+    }
+    return Math.round(base * 100) / 100;
+  }
+
+  function refreshCartPricesFromCatalog() {
+    if (!Array.isArray(state.cart) || state.cart.length === 0) return;
+    let changed = false;
+    state.cart.forEach(item => {
+      const prod = (state.products || []).find(p => p.id === item.id);
+      if (prod) {
+        const nextPrice = getPublicBcvPrice(prod.precioUSD);
+        if (nextPrice !== Number(item.precioUSD)) {
+          item.precioUSD = nextPrice;
+          item.precioBaseUSD = Number(prod.precioUSD || 0);
+          changed = true;
+        }
+      }
+    });
+    if (changed) saveData();
+  }
+
+  function updateEditorBcvPreview() {
+    const bar = document.getElementById('pe-bcv-live-preview');
+    const inp = document.getElementById('pe-input-price');
+    if (!bar || !inp) return;
+    const base = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+    const bcvPrice = getPublicBcvPrice(base);
+    const bcvRate = Number(state.config.rateBCV || 939.56);
+    const bsAmt = bcvPrice * bcvRate;
+    bar.innerHTML = `💡 En tienda pública se mostrará a: <strong>$${bcvPrice.toFixed(2)} BCV</strong> (Bs. ${bsAmt.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+  }
 
   // Coordenadas oficiales de Tiendas Yolo Maracaibo (Urb. El Trébol / Circunvalación 2 Sur)
   const STORE_LOCATION = {
@@ -706,40 +802,59 @@
     }
   }
 
-  // Consulta en tiempo real de la tasa oficial del BCV
+  // Consulta en tiempo real de la tasa oficial del BCV (y referencia interna silenciosa)
   async function fetchLiveBcvRate(forceRefresh = false) {
-    if (state.config.isManualRate && !forceRefresh) {
-      updateRateDisplay(false);
-      return;
-    }
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4500);
-      const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial", { signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const data = await res.json();
-        const liveRate = Number(data.promedio);
-        if (liveRate > 0) {
-          state.config.rateBCV = liveRate;
-          state.config.rateLastUpdated = new Date().toISOString();
-          state.config.isManualRate = false;
-          saveData();
-          updateRateDisplay(true);
-          renderProducts();
-          updateCartUI();
-          if (forceRefresh) {
-            showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveRate.toFixed(2)} / $`, "success");
-          }
-          console.log("💵 Tasa BCV Oficial actualizada en vivo:", liveRate);
+      const [bcvRes, parRes] = await Promise.allSettled([
+        fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
+        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
+      ]);
+
+      let liveBcv = 0;
+      let livePar = 0;
+
+      if (bcvRes.status === 'fulfilled' && bcvRes.value && bcvRes.value.ok) {
+        try {
+          const d = await bcvRes.value.json();
+          if (Number(d.promedio) > 0) liveBcv = Number(d.promedio);
+        } catch (e) {}
+      }
+      if (parRes.status === 'fulfilled' && parRes.value && parRes.value.ok) {
+        try {
+          const d = await parRes.value.json();
+          if (Number(d.promedio) > 0) livePar = Number(d.promedio);
+        } catch (e) {}
+      }
+
+      let changed = false;
+      if (liveBcv > 0 && (!state.config.isManualRate || forceRefresh)) {
+        state.config.rateBCV = liveBcv;
+        state.config.rateLastUpdated = new Date().toISOString();
+        state.config.isManualRate = false;
+        changed = true;
+      }
+      if (livePar > 0) {
+        state.config.rateBinance = livePar;
+        changed = true;
+      }
+
+      if (changed) {
+        saveData();
+        refreshCartPricesFromCatalog();
+        updateRateDisplay(liveBcv > 0);
+        renderProducts();
+        updateCartUI();
+        if (forceRefresh && liveBcv > 0) {
+          showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveBcv.toFixed(2)} / $`, "success");
         }
+        return;
       }
     } catch (err) {
       console.warn("Tasa BCV obtenida de caché local:", err.message);
-      updateRateDisplay(false);
-      if (forceRefresh) {
-        showToast(`Tasa BCV local activa: Bs. ${Number(state.config.rateBCV || 887.30).toFixed(2)}`, "info");
-      }
+    }
+    updateRateDisplay(false);
+    if (forceRefresh) {
+      showToast(`Tasa BCV local activa: Bs. ${Number(state.config.rateBCV || 939.56).toFixed(2)}`, "info");
     }
   }
 
@@ -1024,9 +1139,9 @@
     }
 
     if (state.sortCriteria === 'price-asc') {
-      prods.sort((a, b) => Number(a.precioUSD) - Number(b.precioUSD));
+      prods.sort((a, b) => getPublicBcvPrice(a.precioUSD) - getPublicBcvPrice(b.precioUSD));
     } else if (state.sortCriteria === 'price-desc') {
-      prods.sort((a, b) => Number(b.precioUSD) - Number(a.precioUSD));
+      prods.sort((a, b) => getPublicBcvPrice(b.precioUSD) - getPublicBcvPrice(a.precioUSD));
     } else if (state.sortCriteria === 'name-asc') {
       prods.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
     } else if (state.sortCriteria === 'stock-desc') {
@@ -1072,11 +1187,11 @@
       return;
     }
 
-    const rate = Number(state.config.rateBCV || 887.30);
-    const cashDiscountPct = Number(state.config.cashDiscountPercent !== undefined ? state.config.cashDiscountPercent : 10);
+    const rate = Number(state.config.rateBCV || 939.56);
+    const cashDiscountPct = 0;
 
     grid.innerHTML = prods.map(p => {
-      const priceUSD = Number(p.precioUSD || 0);
+      const priceUSD = getPublicBcvPrice(p.precioUSD);
       const priceBs = priceUSD * rate;
       const isFeatured = p.destacado === 'SI';
       const selectedColorIdx = state.selectedColors[p.id] || 0;
@@ -1099,7 +1214,7 @@
           <div class="product-image-container">
             ${isFeatured ? '<span class="badge-tag featured">⭐ Destacado</span>' : ''}
             ${isOutOfStock ? '<span class="badge-tag" style="background:#ef4444; color:#fff; top:8px; left:8px;">🔴 Agotado</span>' : ''}
-            <img src="${imgSrc}" alt="${p.nombre}" class="product-img" loading="lazy" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
+            <img src="${imgSrc}" alt="${p.nombre}" class="product-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
           </div>
 
           <div class="product-details">
@@ -1195,7 +1310,8 @@
           id: prod.id,
           nombre: itemName,
           categoria: prod.categoria,
-          precioUSD: Number(prod.precioUSD || 0),
+          precioUSD: getPublicBcvPrice(prod.precioUSD),
+          precioBaseUSD: Number(prod.precioUSD || 0),
           imagenURL: itemImg,
           quantity: remaining
         });
@@ -1214,7 +1330,8 @@
           id: prod.id,
           nombre: itemName,
           categoria: prod.categoria,
-          precioUSD: Number(prod.precioUSD || 0),
+          precioUSD: getPublicBcvPrice(prod.precioUSD),
+          precioBaseUSD: Number(prod.precioUSD || 0),
           imagenURL: itemImg,
           quantity: qtyToAdd
         });
@@ -2469,13 +2586,7 @@
           prod.descripcion = descEl.textContent.trim();
           changed = true;
         }
-        if (priceEl) {
-          const parsed = parseFloat(priceEl.textContent.replace(',', '.').replace(/[^0-9.]/g, ''));
-          if (!isNaN(parsed) && parsed > 0 && parsed !== Number(prod.precioUSD)) {
-            prod.precioUSD = parsed;
-            changed = true;
-          }
-        }
+        // El precio base (Binance $) solo se edita desde el modal de producto para nunca sobreescribirlo con el monto ajustado BCV
         if (changed) editedProducts.push(prod);
       }
     });
@@ -2530,6 +2641,12 @@
     
     // Cargar gestor de tonos con fotos
     renderEditorTones(prod.colores || []);
+    updateEditorBcvPreview();
+    const pePriceInp = document.getElementById('pe-input-price');
+    if (pePriceInp && !pePriceInp.dataset.hasBcvPreview) {
+      pePriceInp.dataset.hasBcvPreview = 'true';
+      pePriceInp.addEventListener('input', updateEditorBcvPreview);
+    }
     
     document.getElementById('modal-product-editor').style.display = 'flex';
   }
