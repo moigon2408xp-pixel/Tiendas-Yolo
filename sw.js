@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-cache-v21';
+const CACHE_NAME = 'tiendas-yolo-cache-v22';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -58,10 +58,32 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  const reqPath = new URL(event.request.url).pathname.toLowerCase();
+  const isCodeOrHtml = event.request.mode === 'navigate' ||
+    reqPath.endsWith('/') ||
+    reqPath.endsWith('.html') ||
+    reqPath.endsWith('.js') ||
+    reqPath.endsWith('.css');
+
+  // Network-First para HTML/JS/CSS: garantiza ver cada actualización al instante en la primera recarga
+  if (isCodeOrHtml) {
+    event.respondWith(
+      fetch(event.request).then(networkResponse => {
+        if (networkResponse && networkResponse.status === 200) {
+          const clone = networkResponse.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+        }
+        return networkResponse;
+      }).catch(() => {
+        return caches.match(event.request).then(r => r || (event.request.mode === 'navigate' ? caches.match('./index.html') : undefined));
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then(cachedResponse => {
       if (cachedResponse) {
-        // Devolver caché pero refrescar en segundo plano (stale-while-revalidate suave)
         fetch(event.request).then(networkResponse => {
           if (networkResponse && networkResponse.status === 200) {
             caches.open(CACHE_NAME).then(cache => cache.put(event.request, networkResponse));
