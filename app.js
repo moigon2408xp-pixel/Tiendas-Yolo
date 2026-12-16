@@ -13,7 +13,106 @@
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PROFILE_STORAGE_KEY = 'TY_CLIENT_PROFILE_V1';
   const EDITS_STORAGE_KEY = 'TY_LANDING_EDITS_V1';
-  const ADMIN_PIN_DEFAULT = '2026';
+  const DEFAULT_USER_PINS = { carlos: '1234', iyasely: '1234', moises: '2026' };
+
+  // SHA-256 síncrono ligero para validar PINs por usuario sin exponer claves en texto plano
+  function sha256Hex(str) {
+    const utf8 = unescape(encodeURIComponent(String(str)));
+    const rightRotate = (v, amt) => (v >>> amt) | (v << (32 - amt));
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const bitLen = utf8.length * 8;
+    const hash = sha256Hex._h || (sha256Hex._h = []);
+    const k = sha256Hex._k || (sha256Hex._k = []);
+    if (hash.length === 0) {
+      let primeCounter = 0;
+      const isComp = {};
+      for (let cand = 2; primeCounter < 64; cand++) {
+        if (!isComp[cand]) {
+          for (let i = 0; i < 313; i += cand) isComp[i] = cand;
+          if (primeCounter < 8) hash[primeCounter] = (Math.pow(cand, 0.5) * maxWord) | 0;
+          k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
+        }
+      }
+    }
+    const h = hash.slice(0);
+    const padded = utf8 + '\x80';
+    let padStr = padded;
+    while ((padStr.length % 64) !== 56) padStr += '\x00';
+    for (let i = 0; i < padStr.length; i++) {
+      words[i >> 2] |= padStr.charCodeAt(i) << ((3 - (i % 4)) * 8);
+    }
+    words[words.length] = (bitLen / maxWord) | 0;
+    words[words.length] = bitLen | 0;
+    for (let j = 0; j < words.length;) {
+      const w = words.slice(j, j += 16);
+      const oldH = h.slice(0);
+      for (let i = 0; i < 64; i++) {
+        const w15 = w[i - 15], w2 = w[i - 2];
+        const a = h[0], e = h[4];
+        const t1 = h[7]
+          + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+          + ((e & h[5]) ^ ((~e) & h[6]))
+          + k[i]
+          + (w[i] = (i < 16) ? w[i] : (
+            w[i - 16]
+            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+            + w[i - 7]
+            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+          ) | 0);
+        const t2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+          + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
+        h.unshift((t1 + t2) | 0);
+        h[4] = (h[4] + t1) | 0;
+        h.pop();
+      }
+      for (let i = 0; i < 8; i++) h[i] = (h[i] + oldH[i]) | 0;
+    }
+    let out = '';
+    for (let i = 0; i < 8; i++) {
+      for (let j = 3; j >= 0; j--) {
+        const b = (h[i] >> (j * 8)) & 255;
+        out += (b < 16 ? '0' : '') + b.toString(16);
+      }
+    }
+    return out;
+  }
+
+  function normalizePinUserId(uid) {
+    const k = String(uid || 'iyasely').toLowerCase().trim();
+    if (k === 'yaceli') return 'iyasely';
+    return (k === 'carlos' || k === 'iyasely' || k === 'moises') ? k : 'iyasely';
+  }
+
+  function hashUserPin(userId, rawPin) {
+    const uid = normalizePinUserId(userId);
+    return 'sha256:' + sha256Hex(`TY_YOLO_PIN_V23:${uid}:${String(rawPin || '').trim()}`);
+  }
+
+  function verifyUserPinLocal(userId, enteredPin) {
+    const uid = normalizePinUserId(userId);
+    const cleanPin = String(enteredPin || '').trim();
+    if (!cleanPin) return false;
+    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
+      ? state.config.userPinHashes
+      : {};
+    if (hashes[uid]) {
+      return hashUserPin(uid, cleanPin) === hashes[uid];
+    }
+    return cleanPin === DEFAULT_USER_PINS[uid];
+  }
+
+  function syncGalleriesFallbackToCloud() {
+    try {
+      const map = {};
+      (state.products || []).forEach(p => {
+        if (p && p.id && Array.isArray(p.galeria) && p.galeria.length > 0) {
+          map[p.id] = p.galeria.filter(Boolean);
+        }
+      });
+      callCloudApi('update_config', { key: 'PRODUCT_GALLERIES_JSON', value: JSON.stringify(map) }, 'POST');
+    } catch (e) {}
+  }
 
   // Resuelve rutas de imagen para soportar raíz, subcarpeta assets/ y URLs de Google Drive
   function resolveImgPath(filename) {
@@ -99,10 +198,36 @@
       if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
       if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
       if (Number(cc.rateBCVEuro) > 0) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
+      if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
+      // Sincronizar hashes de PIN individuales por usuario
+      if (cc.USER_PIN_HASHES_JSON) {
+        try {
+          const parsedHashes = JSON.parse(String(cc.USER_PIN_HASHES_JSON));
+          if (parsedHashes && typeof parsedHashes === 'object') {
+            state.config.userPinHashes = parsedHashes;
+          }
+        } catch (e) {}
+      }
+      // Hidratar galerías multi-foto desde respaldo Config si Code.gs aún está en v2.0
+      if (cc.PRODUCT_GALLERIES_JSON) {
+        try {
+          const galMap = JSON.parse(String(cc.PRODUCT_GALLERIES_JSON));
+          if (galMap && typeof galMap === 'object') {
+            state.products.forEach(p => {
+              if ((!Array.isArray(p.galeria) || p.galeria.length === 0) && Array.isArray(galMap[p.id]) && galMap[p.id].length > 0) {
+                p.galeria = galMap[p.id].filter(Boolean);
+              }
+            });
+          }
+        } catch (e) {}
+      }
       saveData();
       refreshCartPricesFromCatalog();
+      renderColorFilterBar();
       renderProducts();
       updateCartUI();
+    } else if (Array.isArray(cloudData.inventario) && cloudData.inventario.length > 0) {
+      renderColorFilterBar();
     }
     return true;
   }
@@ -1044,22 +1169,122 @@
     return map[cat] || wrap('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>');
   }
 
-  // Paleta de filtros de tono inspirada en InsuShop
-  const FILTER_COLOR_PALETTE = [
-    { id: 'all', name: 'Todos los Tonos', hex: null },
-    { id: 'cherry', name: 'Rojo / Cherry', hex: '#dc2626' },
-    { id: 'pink', name: 'Rosa / Rose Gold', hex: '#fb7185' },
-    { id: 'nude', name: 'Nude / Beige', hex: '#d97706' },
-    { id: 'purple', name: 'Púrpura / Amatista', hex: '#a855f7' },
-    { id: 'gold', name: 'Dorado / Gold', hex: '#eab308' },
-    { id: 'silver', name: 'Plata / Silver / 808080', hex: '#808080' },
-    { id: 'black', name: 'Negro Intenso', hex: '#1e293b' },
-    { id: 'white', name: 'Blanco Puro', hex: '#ffffff' }
-  ];
+  // ============================================================================
+  // FILTRO DINÁMICO DE TONOS / COLORES (TODOS LOS RUBROS DEL CATÁLOGO)
+  // ============================================================================
+  function normalizeToneKey(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function isLightHexColor(hex) {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (clean.length !== 6 && clean.length !== 3) return false;
+    const full = clean.length === 3
+      ? clean.split('').map(c => c + c).join('')
+      : clean;
+    const r = parseInt(full.slice(0, 2), 16);
+    const g = parseInt(full.slice(2, 4), 16);
+    const b = parseInt(full.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return false;
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 215;
+  }
+
+  function getDynamicCatalogTones() {
+    const toneMap = new Map();
+    const activeProds = (state.products || []).filter(p => p.activo !== 'NO');
+
+    activeProds.forEach(p => {
+      if (!Array.isArray(p.colores) || p.colores.length === 0) return;
+      const seenInProd = new Set();
+      p.colores.forEach(c => {
+        if (!c) return;
+        const name = String(c.nombre || '').trim();
+        const hex = String(c.hex || '#d585ac').trim().toLowerCase();
+        const normName = normalizeToneKey(name);
+        const key = normName || hex;
+        if (!key) return;
+
+        if (!toneMap.has(key)) {
+          toneMap.set(key, {
+            id: key,
+            name: name || hex.toUpperCase(),
+            hex: hex.startsWith('#') ? hex : '#d585ac',
+            count: 0
+          });
+        }
+        if (!seenInProd.has(key)) {
+          toneMap.get(key).count += 1;
+          seenInProd.add(key);
+        }
+      });
+    });
+
+    return Array.from(toneMap.values());
+  }
+
+  function getProductAllPhotos(prod) {
+    if (!prod) return [];
+    const list = [];
+    const seen = new Set();
+
+    const addPhoto = (url, label, toneIdx = -1, hex = '') => {
+      const clean = String(url || '').trim();
+      if (!clean) return;
+      const resolved = resolveImgPath(clean);
+      if (seen.has(resolved)) {
+        // Si un tono usa la misma imagen ya registrada, vincular su toneIdx si no tiene
+        const existing = list.find(item => item.resolved === resolved);
+        if (existing && toneIdx >= 0 && existing.toneIdx < 0) {
+          existing.toneIdx = toneIdx;
+          existing.hex = hex;
+          existing.label = label;
+        }
+        return;
+      }
+      seen.add(resolved);
+      list.push({ url: clean, resolved, label, toneIdx, hex });
+    };
+
+    addPhoto(prod.imagenURL || 'logo-yolo.png', 'Foto principal', -1, '');
+
+    if (Array.isArray(prod.galeria)) {
+      prod.galeria.forEach((gUrl, idx) => {
+        addPhoto(gUrl, `Vista ${idx + 2}`, -1, '');
+      });
+    }
+
+    if (Array.isArray(prod.colores)) {
+      prod.colores.forEach((c, idx) => {
+        if (c && c.imagenURL) {
+          addPhoto(c.imagenURL, `Tono: ${c.nombre || ('#' + (idx + 1))}`, idx, c.hex || '#d585ac');
+        }
+      });
+    }
+
+    return list;
+  }
 
   function renderColorFilterBar() {
     const container = document.getElementById('color-filter-container');
     if (!container) return;
+    const barWrapper = container.closest('.color-filter-bar');
+
+    const dynamicTones = getDynamicCatalogTones();
+    if (dynamicTones.length === 0) {
+      state.activeColorFilter = 'all';
+      if (barWrapper) barWrapper.style.display = 'none';
+      return;
+    }
+    if (barWrapper) barWrapper.style.display = 'flex';
+
+    if (state.activeColorFilter !== 'all' && !dynamicTones.some(t => t.id === state.activeColorFilter)) {
+      state.activeColorFilter = 'all';
+    }
 
     let html = `
       <button type="button" class="btn-filter-color-all ${state.activeColorFilter === 'all' ? 'active' : ''}" data-color="all">
@@ -1067,15 +1292,15 @@
       </button>
     `;
 
-    FILTER_COLOR_PALETTE.forEach(c => {
-      if (c.id === 'all') return;
+    dynamicTones.forEach(c => {
       const isActive = state.activeColorFilter === c.id;
+      const lightCls = isLightHexColor(c.hex) ? 'is-light-color' : '';
       html += `
-        <button type="button" 
-                class="btn-filter-color-dot ${isActive ? 'active' : ''}" 
-                style="background-color: ${c.hex};" 
-                data-color="${c.id}" 
-                title="${c.name}">
+        <button type="button"
+                class="btn-filter-color-dot ${lightCls} ${isActive ? 'active' : ''}"
+                style="background-color: ${c.hex};"
+                data-color="${c.id.replace(/"/g, '&quot;')}"
+                title="${c.name.replace(/"/g, '&quot;')} (${c.count})">
         </button>
       `;
     });
@@ -1103,28 +1328,14 @@
       prods = prods.filter(p => {
         if (p.colores && Array.isArray(p.colores)) {
           const matched = p.colores.some(c => {
-            const h = (c.hex || '').toLowerCase();
-            const n = (c.nombre || '').toLowerCase();
-            if (cFilter === 'cherry' && (n.includes('cherry') || n.includes('rojo') || h.includes('dc2626') || h.includes('ef4444'))) return true;
-            if (cFilter === 'pink' && (n.includes('pink') || n.includes('rose') || n.includes('rosa') || h.includes('fb7185') || h.includes('e05297'))) return true;
-            if (cFilter === 'nude' && (n.includes('nude') || n.includes('caramel') || n.includes('beige') || h.includes('d97706') || h.includes('e2b29f'))) return true;
-            if (cFilter === 'purple' && (n.includes('purple') || n.includes('amatista') || n.includes('violet') || h.includes('a855f7') || h.includes('6b21a8'))) return true;
-            if (cFilter === 'gold' && (n.includes('gold') || n.includes('dorad') || h.includes('eab308') || h.includes('ffd54f'))) return true;
-            if (cFilter === 'silver' && (n.includes('silver') || n.includes('plata') || n.includes('star') || h.includes('d1d5db') || h.includes('94a3b8') || h.includes('808080'))) return true;
-            if (cFilter === 'black' && (n.includes('black') || n.includes('negro') || h.includes('000000') || h.includes('1e293b') || h.includes('1e1b1e'))) return true;
-            if (cFilter === 'white' && (n.includes('white') || n.includes('blanco') || h.includes('ffffff'))) return true;
-            return h.includes(cFilter) || n.includes(cFilter);
+            const h = String(c.hex || '').toLowerCase().trim();
+            const n = normalizeToneKey(c.nombre || '');
+            return n === cFilter || h === cFilter || (n && n.includes(cFilter));
           });
           if (matched) return true;
         }
-        const text = `${p.nombre || ''} ${p.descripcion || ''}`.toLowerCase();
-        if (cFilter === 'cherry' && (text.includes('cherry') || text.includes('rojo'))) return true;
-        if (cFilter === 'pink' && (text.includes('rosa') || text.includes('pink') || text.includes('rose'))) return true;
-        if (cFilter === 'nude' && (text.includes('nude') || text.includes('caramel'))) return true;
-        if (cFilter === 'purple' && (text.includes('amatista') || text.includes('purple') || text.includes('violeta'))) return true;
-        if (cFilter === 'gold' && (text.includes('gold') || text.includes('dorado'))) return true;
-        if (cFilter === 'silver' && (text.includes('silver') || text.includes('plata') || text.includes('808080'))) return true;
-        return false;
+        const text = normalizeToneKey(`${p.nombre || ''} ${p.descripcion || ''}`);
+        return cFilter.length >= 3 && text.includes(cFilter);
       });
     }
 
@@ -1134,7 +1345,8 @@
         (p.nombre && p.nombre.toLowerCase().includes(q)) ||
         (p.descripcion && p.descripcion.toLowerCase().includes(q)) ||
         (p.categoria && p.categoria.toLowerCase().includes(q)) ||
-        (p.sku && p.sku.toLowerCase().includes(q))
+        (p.sku && p.sku.toLowerCase().includes(q)) ||
+        (Array.isArray(p.colores) && p.colores.some(c => String(c.nombre || '').toLowerCase().includes(q)))
       );
     }
 
@@ -1169,7 +1381,7 @@
         <div class="empty-state-card" style="grid-column: 1 / -1; padding: 40px; text-align: center;">
           <span style="font-size: 3rem;">🔍</span>
           <h4 style="font-family: var(--font-serif); margin-top: 10px; color: var(--ty-primary);">No encontramos insumos</h4>
-          <p style="color: var(--text-muted); font-size: 0.85rem;">Prueba buscando otra palabra clave o selecciona otra categoría.</p>
+          <p style="color: var(--text-muted); font-size: 0.85rem;">Prueba buscando otra palabra clave o selecciona otra categoría o tono.</p>
           <button class="btn-secondary" style="margin-top: 14px;" id="btn-reset-filters">Ver todos los productos</button>
         </div>
       `;
@@ -1177,10 +1389,12 @@
       if (resetBtn) {
         resetBtn.addEventListener('click', () => {
           state.activeCategory = 'all';
+          state.activeColorFilter = 'all';
           state.searchQuery = '';
           const sInput = document.getElementById('global-search-input');
           if (sInput) sInput.value = '';
           renderCategories();
+          renderColorFilterBar();
           renderProducts();
         });
       }
@@ -1188,45 +1402,57 @@
     }
 
     const rate = Number(state.config.rateBCV || 939.56);
-    const cashDiscountPct = 0;
 
     grid.innerHTML = prods.map(p => {
       const priceUSD = getPublicBcvPrice(p.precioUSD);
       const priceBs = priceUSD * rate;
       const isFeatured = p.destacado === 'SI';
-      const selectedColorIdx = state.selectedColors[p.id] || 0;
+      let selectedColorIdx = state.selectedColors[p.id];
+      if (selectedColorIdx === undefined && state.activeColorFilter && state.activeColorFilter !== 'all' && Array.isArray(p.colores)) {
+        const matchIdx = p.colores.findIndex(c => {
+          const n = normalizeToneKey(c.nombre || '');
+          const h = String(c.hex || '').toLowerCase().trim();
+          return n === state.activeColorFilter || h === state.activeColorFilter;
+        });
+        if (matchIdx >= 0) selectedColorIdx = matchIdx;
+      }
+      if (selectedColorIdx === undefined) selectedColorIdx = 0;
+
       const selectedColor = (p.colores && p.colores[selectedColorIdx]) ? p.colores[selectedColorIdx] : null;
       const effectiveImg = (selectedColor && selectedColor.imagenURL) || p.imagenURL || 'logo-yolo.png';
       const imgSrc = resolveImgPath(effectiveImg);
       const qty = state.cardQuantities[p.id] || 1;
       const isOutOfStock = Number(p.stockActual || 0) <= 0;
+      const totalPhotos = getProductAllPhotos(p).length;
 
       return `
         <article class="product-card ${isOutOfStock ? 'card-out-of-stock' : ''}" data-product-id="${p.id}">
           
           <!-- OVERLAY DE MODO EDICIÓN DUEÑA -->
           <div class="card-edit-overlay">
-            <button type="button" class="btn-edit-card-action" onclick="window.YoloApp.openEditProduct('${p.id}')" title="Editar Producto">✏️</button>
-            <button type="button" class="btn-edit-card-action" onclick="window.YoloApp.quickChangePhoto('${p.id}')" title="Cambiar Foto">🖼️</button>
-            <button type="button" class="btn-edit-card-action" onclick="window.YoloApp.deleteProduct('${p.id}')" title="Eliminar Producto">🗑️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.openEditProduct('${p.id}')" title="Editar Producto">✏️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.quickChangePhoto('${p.id}')" title="Cambiar Foto (1080×1080)">🖼️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.deleteProduct('${p.id}')" title="Eliminar Producto">🗑️</button>
           </div>
 
-          <div class="product-image-container">
+          <div class="product-image-container" onclick="window.YoloApp.openProductLightbox('${p.id}')" title="Toca para ampliar y ver detalles">
             ${isFeatured ? '<span class="badge-tag featured">⭐ Destacado</span>' : ''}
             ${isOutOfStock ? '<span class="badge-tag" style="background:#ef4444; color:#fff; top:8px; left:8px;">🔴 Agotado</span>' : ''}
             <img src="${imgSrc}" alt="${p.nombre}" class="product-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <span class="product-zoom-badge" aria-hidden="true">🔍</span>
+            ${totalPhotos > 1 ? `<span class="product-gallery-badge">📷 ${totalPhotos}</span>` : ''}
           </div>
 
           <div class="product-details">
             <span class="product-category">${p.categoria || 'Insumo'}</span>
-            <h4 class="product-title" title="${p.nombre}">${p.nombre}</h4>
+            <h4 class="product-title product-title-clickable" title="${p.nombre}" onclick="window.YoloApp.openProductLightbox('${p.id}')">${p.nombre}</h4>
             <p class="product-desc">${p.descripcion || ''}</p>
             ${(p.colores && p.colores.length > 0) ? `
               <div class="product-swatches-row">
-                <span class="swatch-label">Tono: <strong>${(p.colores[state.selectedColors[p.id] || 0] || p.colores[0]).nombre}</strong></span>
+                <span class="swatch-label">Tono: <strong>${(p.colores[selectedColorIdx] || p.colores[0]).nombre}</strong></span>
                 <div class="swatches-dots">
                   ${p.colores.map((c, idx) => `
-                    <button type="button" class="swatch-dot ${(state.selectedColors[p.id] || 0) === idx ? 'active' : ''}" 
+                    <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${selectedColorIdx === idx ? 'active' : ''}" 
                             style="background-color: ${c.hex};" 
                             title="${c.nombre}" 
                             onclick="window.YoloApp.selectProductColor('${p.id}', ${idx}, event)">
@@ -1236,7 +1462,7 @@
               </div>
             ` : ''}
 
-            <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${p.id}', true); }" title="">
+            <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${p.id}', true); } else { window.YoloApp.openProductLightbox('${p.id}'); }" title="">
               <div class="price-usd-group">
                 <span class="price-usd">$${priceUSD.toFixed(2)}</span>
                 <span class="price-bcv-tag">BCV</span>
@@ -1265,6 +1491,289 @@
         </article>
       `;
     }).join('');
+  }
+
+  // ============================================================================
+  // VISOR AMPLIADO / DETALLE DEL PRODUCTO (LIGHTBOX + CARRUSEL + ZOOM)
+  // ============================================================================
+  const lightboxState = {
+    prodId: null,
+    photos: [],
+    currentIdx: 0,
+    qty: 1,
+    zoomed: false,
+    touchStartX: 0
+  };
+
+  function updateLightboxPhotoView() {
+    const imgEl = document.getElementById('plb-main-img');
+    const stageEl = document.getElementById('plb-stage');
+    const counterEl = document.getElementById('plb-counter');
+    const prevBtn = document.getElementById('plb-prev-btn');
+    const nextBtn = document.getElementById('plb-next-btn');
+    const captionEl = document.getElementById('plb-photo-caption');
+    const zoomBtn = document.getElementById('plb-zoom-btn');
+    const thumbsEl = document.getElementById('plb-thumbs-strip');
+
+    const photos = lightboxState.photos;
+    const total = photos.length;
+    if (!total) return;
+
+    const idx = ((lightboxState.currentIdx % total) + total) % total;
+    lightboxState.currentIdx = idx;
+    const cur = photos[idx];
+
+    lightboxState.zoomed = false;
+    if (stageEl) {
+      stageEl.classList.remove('is-zoomed');
+      stageEl.scrollTop = 0;
+      stageEl.scrollLeft = 0;
+    }
+    if (zoomBtn) zoomBtn.textContent = '🔍 Zoom';
+
+    if (imgEl) {
+      imgEl.src = cur.resolved;
+      imgEl.onerror = function () { this.onerror = null; this.src = 'logo-yolo.png'; };
+    }
+
+    if (counterEl) {
+      counterEl.style.display = total > 1 ? 'inline-block' : 'none';
+      counterEl.textContent = `${idx + 1} / ${total}`;
+    }
+    if (prevBtn) prevBtn.style.display = total > 1 ? 'flex' : 'none';
+    if (nextBtn) nextBtn.style.display = total > 1 ? 'flex' : 'none';
+
+    if (captionEl) {
+      if (cur.label && (total > 1 || cur.toneIdx >= 0)) {
+        captionEl.textContent = cur.label;
+        captionEl.style.display = 'inline-block';
+      } else {
+        captionEl.style.display = 'none';
+      }
+    }
+
+    if (thumbsEl) {
+      thumbsEl.querySelectorAll('.plb-thumb-btn').forEach((btn, bIdx) => {
+        btn.classList.toggle('active', bIdx === idx);
+      });
+    }
+
+    // Si esta foto corresponde a un tono, sincronizar selección
+    if (cur.toneIdx >= 0 && lightboxState.prodId) {
+      window.YoloApp.selectProductColor(lightboxState.prodId, cur.toneIdx);
+      const prod = state.products.find(p => p.id === lightboxState.prodId);
+      if (prod && prod.colores && prod.colores[cur.toneIdx]) {
+        const toneLbl = document.getElementById('plb-selected-tone');
+        if (toneLbl) toneLbl.textContent = prod.colores[cur.toneIdx].nombre;
+        const dotsWrap = document.getElementById('plb-swatches-dots');
+        if (dotsWrap) {
+          dotsWrap.querySelectorAll('.swatch-dot').forEach((d, dIdx) => {
+            d.classList.toggle('active', dIdx === cur.toneIdx);
+          });
+        }
+      }
+    }
+  }
+
+  function openProductLightbox(prodId) {
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return;
+
+    const modal = document.getElementById('modal-product-lightbox');
+    if (!modal) return;
+
+    const photos = getProductAllPhotos(prod);
+    lightboxState.prodId = prod.id;
+    lightboxState.photos = photos;
+    lightboxState.qty = state.cardQuantities[prod.id] || 1;
+
+    const selectedToneIdx = state.selectedColors[prod.id] || 0;
+    let startIdx = 0;
+    if (Array.isArray(prod.colores) && prod.colores[selectedToneIdx]) {
+      const toneUrl = resolveImgPath(prod.colores[selectedToneIdx].imagenURL || '');
+      const foundIdx = photos.findIndex(ph => ph.toneIdx === selectedToneIdx || (toneUrl && ph.resolved === toneUrl));
+      if (foundIdx >= 0) startIdx = foundIdx;
+    }
+    lightboxState.currentIdx = startIdx;
+
+    const rate = Number(state.config.rateBCV || 939.56);
+    const priceUSD = getPublicBcvPrice(prod.precioUSD);
+    const priceBs = priceUSD * rate;
+    const isOutOfStock = Number(prod.stockActual || 0) <= 0;
+
+    const setEl = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setEl('plb-header-title', '🔍 Detalle del Producto');
+    setEl('plb-category', prod.categoria || 'Insumo');
+    setEl('plb-sku', prod.sku ? `SKU: ${prod.sku}` : '');
+    setEl('plb-title', prod.nombre || '');
+    setEl('plb-desc', prod.descripcion || 'Insumo profesional seleccionado por Tiendas Yolo®.');
+    setEl('plb-price-usd', `$${priceUSD.toFixed(2)}`);
+    setEl('plb-price-bs', `Bs. ${priceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    setEl('plb-qty-val', String(lightboxState.qty));
+
+    // Render miniaturas
+    const thumbsEl = document.getElementById('plb-thumbs-strip');
+    if (thumbsEl) {
+      if (photos.length > 1) {
+        thumbsEl.style.display = 'flex';
+        thumbsEl.innerHTML = photos.map((ph, idx) => `
+          <button type="button" class="plb-thumb-btn ${idx === startIdx ? 'active' : ''}" data-plb-idx="${idx}" title="${(ph.label || '').replace(/"/g, '&quot;')}">
+            <img src="${ph.resolved}" alt="${ph.label || 'Foto'}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            ${ph.hex ? `<span class="plb-thumb-dot" style="background:${ph.hex};"></span>` : ''}
+          </button>
+        `).join('');
+        thumbsEl.querySelectorAll('.plb-thumb-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            lightboxState.currentIdx = Number(btn.dataset.plbIdx || 0);
+            updateLightboxPhotoView();
+          });
+        });
+      } else {
+        thumbsEl.style.display = 'none';
+        thumbsEl.innerHTML = '';
+      }
+    }
+
+    // Render tonos
+    const swWrap = document.getElementById('plb-swatches-wrap');
+    const swDots = document.getElementById('plb-swatches-dots');
+    const swLbl = document.getElementById('plb-selected-tone');
+    if (swWrap && swDots) {
+      if (Array.isArray(prod.colores) && prod.colores.length > 0) {
+        swWrap.style.display = 'block';
+        const activeCol = prod.colores[selectedToneIdx] || prod.colores[0];
+        if (swLbl) swLbl.textContent = activeCol.nombre;
+        swDots.innerHTML = prod.colores.map((c, idx) => `
+          <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${idx === selectedToneIdx ? 'active' : ''}"
+                  style="background-color:${c.hex};"
+                  title="${(c.nombre || '').replace(/"/g, '&quot;')}"
+                  data-tone-idx="${idx}"></button>
+        `).join('');
+        swDots.querySelectorAll('.swatch-dot').forEach(dot => {
+          dot.addEventListener('click', () => {
+            const tIdx = Number(dot.dataset.toneIdx || 0);
+            window.YoloApp.selectProductColor(prod.id, tIdx);
+            if (swLbl && prod.colores[tIdx]) swLbl.textContent = prod.colores[tIdx].nombre;
+            swDots.querySelectorAll('.swatch-dot').forEach((d, i) => d.classList.toggle('active', i === tIdx));
+            const targetUrl = prod.colores[tIdx] && prod.colores[tIdx].imagenURL ? resolveImgPath(prod.colores[tIdx].imagenURL) : '';
+            const matchPhotoIdx = lightboxState.photos.findIndex(ph => ph.toneIdx === tIdx || (targetUrl && ph.resolved === targetUrl));
+            if (matchPhotoIdx >= 0) {
+              lightboxState.currentIdx = matchPhotoIdx;
+              updateLightboxPhotoView();
+            }
+          });
+        });
+      } else {
+        swWrap.style.display = 'none';
+      }
+    }
+
+    // Botón agregar al carrito
+    const addBtn = document.getElementById('plb-add-cart-btn');
+    const minusBtn = document.getElementById('plb-qty-minus');
+    const plusBtn = document.getElementById('plb-qty-plus');
+    if (addBtn) {
+      if (isOutOfStock) {
+        addBtn.disabled = true;
+        addBtn.style.opacity = '0.55';
+        addBtn.innerHTML = '<span>Agotado</span>';
+      } else {
+        addBtn.disabled = false;
+        addBtn.style.opacity = '1';
+        addBtn.innerHTML = '<span>🛒 Agregar al Carrito</span>';
+      }
+    }
+    if (minusBtn) minusBtn.disabled = isOutOfStock;
+    if (plusBtn) plusBtn.disabled = isOutOfStock;
+
+    updateLightboxPhotoView();
+    modal.style.display = 'flex';
+  }
+
+  function initProductLightboxControls() {
+    const modal = document.getElementById('modal-product-lightbox');
+    const stage = document.getElementById('plb-stage');
+    const mainImg = document.getElementById('plb-main-img');
+    const zoomBtn = document.getElementById('plb-zoom-btn');
+    const prevBtn = document.getElementById('plb-prev-btn');
+    const nextBtn = document.getElementById('plb-next-btn');
+    const minusBtn = document.getElementById('plb-qty-minus');
+    const plusBtn = document.getElementById('plb-qty-plus');
+    const addBtn = document.getElementById('plb-add-cart-btn');
+
+    const toggleZoom = () => {
+      if (!stage) return;
+      lightboxState.zoomed = !lightboxState.zoomed;
+      stage.classList.toggle('is-zoomed', lightboxState.zoomed);
+      if (zoomBtn) zoomBtn.textContent = lightboxState.zoomed ? '🔎 Alejar' : '🔍 Zoom';
+      if (!lightboxState.zoomed) {
+        stage.scrollTop = 0;
+        stage.scrollLeft = 0;
+      }
+    };
+
+    if (mainImg) mainImg.addEventListener('click', toggleZoom);
+    if (zoomBtn) zoomBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleZoom(); });
+    if (prevBtn) prevBtn.addEventListener('click', (e) => { e.stopPropagation(); lightboxState.currentIdx -= 1; updateLightboxPhotoView(); });
+    if (nextBtn) nextBtn.addEventListener('click', (e) => { e.stopPropagation(); lightboxState.currentIdx += 1; updateLightboxPhotoView(); });
+
+    if (stage) {
+      stage.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length === 1) lightboxState.touchStartX = e.touches[0].clientX;
+      }, { passive: true });
+      stage.addEventListener('touchend', (e) => {
+        if (lightboxState.zoomed || lightboxState.photos.length <= 1) return;
+        const endX = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientX : 0;
+        const delta = endX - lightboxState.touchStartX;
+        if (Math.abs(delta) > 45) {
+          lightboxState.currentIdx += (delta < 0 ? 1 : -1);
+          updateLightboxPhotoView();
+        }
+      }, { passive: true });
+    }
+
+    if (minusBtn) {
+      minusBtn.addEventListener('click', () => {
+        lightboxState.qty = Math.max(1, lightboxState.qty - 1);
+        const el = document.getElementById('plb-qty-val');
+        if (el) el.textContent = String(lightboxState.qty);
+        if (lightboxState.prodId) state.cardQuantities[lightboxState.prodId] = lightboxState.qty;
+      });
+    }
+    if (plusBtn) {
+      plusBtn.addEventListener('click', () => {
+        lightboxState.qty += 1;
+        const el = document.getElementById('plb-qty-val');
+        if (el) el.textContent = String(lightboxState.qty);
+        if (lightboxState.prodId) state.cardQuantities[lightboxState.prodId] = lightboxState.qty;
+      });
+    }
+    if (addBtn) {
+      addBtn.addEventListener('click', () => {
+        if (!lightboxState.prodId) return;
+        state.cardQuantities[lightboxState.prodId] = lightboxState.qty;
+        addToCart(lightboxState.prodId);
+        if (modal) modal.style.display = 'none';
+      });
+    }
+
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.style.display = 'none';
+      });
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (!modal || modal.style.display === 'none') return;
+      if (e.key === 'Escape') modal.style.display = 'none';
+      else if (e.key === 'ArrowLeft' && lightboxState.photos.length > 1) {
+        lightboxState.currentIdx -= 1;
+        updateLightboxPhotoView();
+      } else if (e.key === 'ArrowRight' && lightboxState.photos.length > 1) {
+        lightboxState.currentIdx += 1;
+        updateLightboxPhotoView();
+      }
+    });
   }
 
   // ============================================================================
@@ -2620,13 +3129,272 @@
     } catch (e) { }
   }
 
+  // ============================================================================
+  // ENCUADRADOR INTERACTIVO 1080×1080 (ZOOM, ARRASTRE, ROTACIÓN Y FONDO)
+  // ============================================================================
+  const cropperState = {
+    img: null,
+    scale: 1,
+    baseScale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    rotation: 0,
+    bgColor: '#ffffff',
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    onConfirm: null
+  };
+
+  function drawCropperCanvas() {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !cropperState.img) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    ctx.save();
+    ctx.fillStyle = cropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.translate(size / 2 + cropperState.offsetX, size / 2 + cropperState.offsetY);
+    ctx.rotate((cropperState.rotation * Math.PI) / 180);
+    const totalScale = cropperState.baseScale * cropperState.scale;
+    const drawW = cropperState.img.width * totalScale;
+    const drawH = cropperState.img.height * totalScale;
+    ctx.drawImage(cropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  function exportCropper1080() {
+    if (!cropperState.img) return null;
+    const previewCanvas = document.getElementById('cropper-canvas');
+    const previewSize = previewCanvas ? previewCanvas.width : 600;
+    const OUT_SIZE = 1080;
+    const ratio = OUT_SIZE / previewSize;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = OUT_SIZE;
+    outCanvas.height = OUT_SIZE;
+    const ctx = outCanvas.getContext('2d');
+    ctx.fillStyle = cropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, OUT_SIZE, OUT_SIZE);
+
+    ctx.save();
+    ctx.translate(OUT_SIZE / 2 + cropperState.offsetX * ratio, OUT_SIZE / 2 + cropperState.offsetY * ratio);
+    ctx.rotate((cropperState.rotation * Math.PI) / 180);
+    const totalScale = cropperState.baseScale * cropperState.scale * ratio;
+    const drawW = cropperState.img.width * totalScale;
+    const drawH = cropperState.img.height * totalScale;
+    ctx.drawImage(cropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+    return outCanvas.toDataURL('image/jpeg', 0.88);
+  }
+
+  function setCropperZoomUI(newScale) {
+    const clamped = Math.max(0.45, Math.min(3, Number(newScale) || 1));
+    cropperState.scale = clamped;
+    const slider = document.getElementById('cropper-zoom-slider');
+    const label = document.getElementById('cropper-zoom-label');
+    if (slider) slider.value = clamped.toFixed(2);
+    if (label) label.textContent = `${Math.round(clamped * 100)}%`;
+    drawCropperCanvas();
+  }
+
+  function fitCropperImage(mode = 'contain') {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !cropperState.img) return;
+    const size = canvas.width;
+    const isRotated = (Math.abs(cropperState.rotation) % 180) === 90;
+    const iw = isRotated ? cropperState.img.height : cropperState.img.width;
+    const ih = isRotated ? cropperState.img.width : cropperState.img.height;
+    const containScale = Math.min(size / iw, size / ih);
+    const coverScale = Math.max(size / iw, size / ih);
+    cropperState.baseScale = containScale;
+    cropperState.offsetX = 0;
+    cropperState.offsetY = 0;
+    const targetZoom = mode === 'cover' ? Math.min(3, coverScale / containScale) : 1;
+    setCropperZoomUI(targetZoom);
+  }
+
+  function openPhotoCropperModal(file, onConfirmCallback) {
+    if (!file) return;
+    const modal = document.getElementById('modal-photo-cropper');
+    if (!modal) {
+      compressAndReadImage(file, onConfirmCallback);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      const img = new Image();
+      img.onload = function () {
+        cropperState.img = img;
+        cropperState.rotation = 0;
+        cropperState.bgColor = '#ffffff';
+        cropperState.onConfirm = onConfirmCallback;
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+          dot.classList.toggle('active', dot.dataset.cropBg === '#ffffff');
+        });
+        const aspect = img.width / Math.max(1, img.height);
+        // Si la foto ya es casi cuadrada, llenar el cuadro; si es rectangular, encajar completa sin cortes
+        fitCropperImage((aspect >= 0.88 && aspect <= 1.14) ? 'cover' : 'contain');
+        modal.style.display = 'flex';
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function initPhotoCropperControls() {
+    const modal = document.getElementById('modal-photo-cropper');
+    const stage = document.getElementById('cropper-stage-wrap');
+    const slider = document.getElementById('cropper-zoom-slider');
+    const btnIn = document.getElementById('btn-cropper-zoom-in');
+    const btnOut = document.getElementById('btn-cropper-zoom-out');
+    const btnFit = document.getElementById('btn-cropper-fit');
+    const btnFill = document.getElementById('btn-cropper-fill');
+    const btnRot = document.getElementById('btn-cropper-rotate');
+    const btnCancel = document.getElementById('btn-cropper-cancel');
+    const btnClose = document.getElementById('btn-cropper-close');
+    const btnConfirm = document.getElementById('btn-cropper-confirm');
+
+    const closeCropper = () => {
+      if (modal) modal.style.display = 'none';
+      cropperState.onConfirm = null;
+    };
+
+    if (btnCancel) btnCancel.addEventListener('click', closeCropper);
+    if (btnClose) btnClose.addEventListener('click', closeCropper);
+    if (slider) slider.addEventListener('input', () => setCropperZoomUI(parseFloat(slider.value)));
+    if (btnIn) btnIn.addEventListener('click', () => setCropperZoomUI(cropperState.scale + 0.12));
+    if (btnOut) btnOut.addEventListener('click', () => setCropperZoomUI(cropperState.scale - 0.12));
+    if (btnFit) btnFit.addEventListener('click', () => fitCropperImage('contain'));
+    if (btnFill) btnFill.addEventListener('click', () => fitCropperImage('cover'));
+    if (btnRot) {
+      btnRot.addEventListener('click', () => {
+        cropperState.rotation = (cropperState.rotation + 90) % 360;
+        fitCropperImage('contain');
+      });
+    }
+
+    document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+      dot.addEventListener('click', () => {
+        cropperState.bgColor = dot.dataset.cropBg || '#ffffff';
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(d => d.classList.remove('active'));
+        dot.classList.add('active');
+        drawCropperCanvas();
+      });
+    });
+
+    if (stage) {
+      const getCanvasRatio = () => {
+        const c = document.getElementById('cropper-canvas');
+        const rect = stage.getBoundingClientRect();
+        return (c && rect.width > 0) ? (c.width / rect.width) : 2;
+      };
+      stage.addEventListener('pointerdown', (e) => {
+        cropperState.isDragging = true;
+        cropperState.startX = e.clientX;
+        cropperState.startY = e.clientY;
+        try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      stage.addEventListener('pointermove', (e) => {
+        if (!cropperState.isDragging) return;
+        const r = getCanvasRatio();
+        cropperState.offsetX += (e.clientX - cropperState.startX) * r;
+        cropperState.offsetY += (e.clientY - cropperState.startY) * r;
+        cropperState.startX = e.clientX;
+        cropperState.startY = e.clientY;
+        drawCropperCanvas();
+      });
+      const stopDrag = () => { cropperState.isDragging = false; };
+      stage.addEventListener('pointerup', stopDrag);
+      stage.addEventListener('pointercancel', stopDrag);
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.08 : -0.08;
+        setCropperZoomUI(cropperState.scale + delta);
+      }, { passive: false });
+    }
+
+    if (btnConfirm) {
+      btnConfirm.addEventListener('click', () => {
+        const dataUrl = exportCropper1080();
+        const cb = cropperState.onConfirm;
+        closeCropper();
+        if (dataUrl && typeof cb === 'function') cb(dataUrl);
+      });
+    }
+  }
+
+  // Galería multi-foto temporal en el editor web
+  let editorGalleryUrls = [];
+
+  function ensureCategoryOptionExists(selectEl, catValue) {
+    if (!selectEl || !catValue) return;
+    const exists = Array.from(selectEl.options).some(o => o.value === catValue);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = catValue;
+      opt.textContent = catValue;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function renderEditorGallery() {
+    const container = document.getElementById('pe-gallery-container');
+    if (!container) return;
+    if (!editorGalleryUrls || editorGalleryUrls.length === 0) {
+      container.innerHTML = '<div class="pe-gallery-empty">Sin fotos adicionales aún. Pulsa <strong>+ Añadir Foto</strong> para agregar más ángulos.</div>';
+      return;
+    }
+    container.innerHTML = editorGalleryUrls.map((url, idx) => `
+      <div class="pe-gallery-item">
+        <img src="${resolveImgPath(url)}" alt="Foto ${idx + 2}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+        <div class="pe-gallery-item-actions">
+          <button type="button" class="pe-gallery-mini-btn" data-gal-main="${idx}" title="Usar como foto principal">⭐</button>
+          <button type="button" class="pe-gallery-mini-btn del" data-gal-del="${idx}" title="Quitar foto">✕</button>
+        </div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('[data-gal-main]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.galMain);
+        const picked = editorGalleryUrls[idx];
+        const mainInp = document.getElementById('pe-input-img');
+        const mainPrev = document.getElementById('pe-img-preview');
+        if (!picked || !mainInp) return;
+        const prevMain = mainInp.value.trim();
+        mainInp.value = picked;
+        if (mainPrev) mainPrev.src = resolveImgPath(picked);
+        editorGalleryUrls.splice(idx, 1);
+        if (prevMain && prevMain !== 'logo-yolo.png' && prevMain !== picked) {
+          editorGalleryUrls.unshift(prevMain);
+        }
+        renderEditorGallery();
+        showToast('⭐ Foto establecida como principal.', 'success');
+      });
+    });
+
+    container.querySelectorAll('[data-gal-del]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.galDel);
+        editorGalleryUrls.splice(idx, 1);
+        renderEditorGallery();
+      });
+    });
+  }
+
   function openEditProduct(prodId, focusPrice = false) {
     const prod = state.products.find(p => p.id === prodId);
     if (!prod) return;
 
+    const catSel = document.getElementById('pe-input-cat');
+    const targetCat = prod.categoria || 'Esmaltes Semipermanentes';
+    ensureCategoryOptionExists(catSel, targetCat);
+
     document.getElementById('pe-input-id').value = prod.id;
     document.getElementById('pe-input-name').value = prod.nombre;
-    document.getElementById('pe-input-cat').value = prod.categoria || 'Esmaltes';
+    if (catSel) catSel.value = targetCat;
     document.getElementById('pe-input-sku').value = prod.sku || '';
     document.getElementById('pe-input-price').value = prod.precioUSD;
     document.getElementById('pe-input-cost').value = prod.costoUSD || '';
@@ -2634,10 +3402,16 @@
     document.getElementById('pe-input-desc').value = prod.descripcion || '';
     document.getElementById('pe-input-img').value = prod.imagenURL || 'logo-yolo.png';
     document.getElementById('pe-img-preview').src = resolveImgPath(prod.imagenURL || 'logo-yolo.png');
+    const upSt = document.getElementById('pe-upload-status');
+    if (upSt) upSt.textContent = '';
 
     document.getElementById('prod-editor-modal-title').textContent = "✏️ Editar Producto";
     document.getElementById('btn-pe-delete-prod').style.display = 'inline-block';
-    
+
+    // Cargar galería adicional
+    editorGalleryUrls = Array.isArray(prod.galeria) ? prod.galeria.filter(Boolean) : [];
+    renderEditorGallery();
+
     // Cargar gestor de tonos con fotos
     renderEditorTones(prod.colores || []);
     updateEditorBcvPreview();
@@ -2646,7 +3420,7 @@
       pePriceInp.dataset.hasBcvPreview = 'true';
       pePriceInp.addEventListener('input', updateEditorBcvPreview);
     }
-    
+
     document.getElementById('modal-product-editor').style.display = 'flex';
     if (focusPrice && pePriceInp) {
       setTimeout(() => { pePriceInp.focus(); pePriceInp.select(); }, 80);
@@ -2664,58 +3438,66 @@
 
     const addBtn = document.getElementById('btn-add-tone-row');
     if (addBtn) {
-      addBtn.onclick = () => addToneEditorRow('', '#e05297', '');
+      addBtn.onclick = () => addToneEditorRow('', '#d585ac', '');
     }
   }
 
-  function addToneEditorRow(name = '', hex = '#111827', imgUrl = '') {
+  function addToneEditorRow(name = '', hex = '#d585ac', imgUrl = '') {
     const container = document.getElementById('pe-tones-container');
     if (!container) return;
+
+    const safeName = String(name || '').replace(/"/g, '&quot;');
+    const safeImg = String(imgUrl || '').replace(/"/g, '&quot;');
+    const hasCustomPhoto = !!(imgUrl && imgUrl !== 'logo-yolo.png');
 
     const row = document.createElement('div');
     row.className = 'pe-tone-row';
     row.innerHTML = `
-      <input type="color" class="pe-tone-color" value="${hex}">
-      <input type="text" class="pe-tone-name form-input" value="${name}" placeholder="Nombre tono (ej: Negro Intenso)">
-      <div class="pe-tone-img-wrap">
-        <input type="text" class="pe-tone-img form-input" value="${imgUrl}" placeholder="Foto o ruta del tono">
-        <img src="${resolveImgPath(imgUrl || 'logo-yolo.png')}" alt="Tono" class="pe-tone-thumb" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
-        <label class="btn-micro" style="cursor:pointer; padding:6px 8px;" title="Subir foto para este tono">
-          📷<input type="file" class="pe-tone-file-input" accept="image/*" style="display:none;">
-        </label>
+      <div class="pe-tone-row-top">
+        <input type="color" class="pe-tone-color" value="${hex || '#d585ac'}" title="Elegir color del tono">
+        <input type="text" class="pe-tone-name form-input" value="${safeName}" placeholder="Nombre del tono / color (ej: Rosado, Blanco, Nude)">
+        <button type="button" class="btn-delete-tone" title="Eliminar tono">✕</button>
       </div>
-      <button type="button" class="btn-delete-tone" title="Eliminar tono">✕</button>
+      <div class="pe-tone-row-bottom">
+        <div class="pe-tone-img-wrap">
+          <img src="${resolveImgPath(imgUrl || 'logo-yolo.png')}" alt="Tono" class="pe-tone-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+          <label class="pe-tone-upload-btn" title="Subir y encuadrar foto para este color">
+            📷 ${hasCustomPhoto ? 'Cambiar foto' : 'Subir foto (1080×1080)'}
+            <input type="file" class="pe-tone-file-input" accept="image/*" style="display:none;">
+          </label>
+          <span class="pe-tone-photo-status">${hasCustomPhoto ? '✅ Foto lista' : 'Usará foto principal'}</span>
+          <input type="hidden" class="pe-tone-img" value="${safeImg}">
+        </div>
+      </div>
     `;
 
     const fileInput = row.querySelector('.pe-tone-file-input');
     const imgInput = row.querySelector('.pe-tone-img');
     const thumbImg = row.querySelector('.pe-tone-thumb');
+    const statusLbl = row.querySelector('.pe-tone-photo-status');
     const delBtn = row.querySelector('.btn-delete-tone');
 
     if (fileInput) {
       fileInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (file) {
-          const prevToneUrl = imgInput.value.trim();
-          const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
-          compressAndReadImage(file, async (dataUrl) => {
-            thumbImg.src = dataUrl;
-            const up = await uploadPhotoToCloud(dataUrl, file.name || 'tono.jpg', 'tonos', prevToneUrl, prodId);
-            imgInput.value = up.url;
-            thumbImg.src = up.url;
-            if (up.ok) {
-              showToast('☁️ Foto de tono guardada en Google Drive', 'success');
-            } else {
-              showToast('⚠️ No se pudo subir a Drive (actualiza Code.gs); foto cargada solo local.', 'info');
-            }
-          });
-        }
-      });
-    }
-
-    if (imgInput) {
-      imgInput.addEventListener('input', () => {
-        thumbImg.src = resolveImgPath(imgInput.value.trim() || 'logo-yolo.png');
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prevToneUrl = imgInput.value.trim();
+        const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
+        openPhotoCropperModal(file, async (dataUrl) => {
+          thumbImg.src = dataUrl;
+          if (statusLbl) statusLbl.textContent = '☁️ Subiendo...';
+          const up = await uploadPhotoToCloud(dataUrl, file.name || 'tono.jpg', 'tonos', prevToneUrl, prodId);
+          imgInput.value = up.url;
+          thumbImg.src = resolveImgPath(up.url);
+          if (up.ok) {
+            if (statusLbl) statusLbl.textContent = '☁️ Guardada en Drive';
+            showToast('☁️ Foto de tono encuadrada (1080×1080) y subida a Drive', 'success');
+          } else {
+            if (statusLbl) statusLbl.textContent = '💾 Local';
+            showToast('⚠️ No se pudo subir a Drive; foto cargada local.', 'info');
+          }
+        });
+        fileInput.value = '';
       });
     }
 
@@ -2731,8 +3513,8 @@
   function openNewProduct() {
     document.getElementById('pe-input-id').value = '';
     document.getElementById('pe-input-name').value = '';
-    document.getElementById('pe-input-cat').value = 'Esmaltes';
-    const autoSku = generateUniqueProductSKU('Esmaltes', state.products);
+    document.getElementById('pe-input-cat').value = 'Esmaltes Semipermanentes';
+    const autoSku = generateUniqueProductSKU('Esmaltes Semipermanentes', state.products);
     document.getElementById('pe-input-sku').value = autoSku;
     document.getElementById('pe-input-price').value = '3.50';
     document.getElementById('pe-input-cost').value = '1.80';
@@ -2740,10 +3522,15 @@
     document.getElementById('pe-input-desc').value = '';
     document.getElementById('pe-input-img').value = 'logo-yolo.png';
     document.getElementById('pe-img-preview').src = 'logo-yolo.png';
+    const upSt = document.getElementById('pe-upload-status');
+    if (upSt) upSt.textContent = '';
 
     document.getElementById('prod-editor-modal-title').textContent = "➕ Añadir Nuevo Insumo (Código Automático)";
     document.getElementById('btn-pe-delete-prod').style.display = 'none';
+    editorGalleryUrls = [];
+    renderEditorGallery();
     renderEditorTones([]);
+    updateEditorBcvPreview();
     document.getElementById('modal-product-editor').style.display = 'flex';
   }
 
@@ -2754,7 +3541,7 @@
       const img = new Image();
       img.onload = function () {
         const canvas = document.createElement('canvas');
-        const MAX_DIM = 900;
+        const MAX_DIM = 1080;
         let width = img.width;
         let height = img.height;
 
@@ -2773,7 +3560,7 @@
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
         callback(dataUrl);
       };
       img.src = evt.target.result;
@@ -2795,25 +3582,24 @@
       const file = e.target.files && e.target.files[0];
       if (file) {
         const oldImgUrl = prod.imagenURL || '';
-        compressAndReadImage(file, async (dataUrl) => {
+        openPhotoCropperModal(file, async (dataUrl) => {
           prod.imagenURL = dataUrl;
           renderProducts();
+          showToast(`☁️ Subiendo foto 1080×1080 de "${prod.nombre}"...`, "info");
           const up = await uploadPhotoToCloud(dataUrl, `${prod.sku || prod.id}.jpg`, 'productos', oldImgUrl, prod.id);
           prod.imagenURL = up.url;
           saveData();
           renderProducts();
           const saved = await callCloudApi('save_product', prod, 'POST');
           if (up.ok && saved && saved.success) {
-            showToast(`☁️ ¡Foto de "${prod.nombre}" guardada en Google Drive y sincronizada!`, "success");
+            showToast(`☁️ ¡Foto de "${prod.nombre}" encuadrada (1080×1080) y guardada en Drive!`, "success");
           } else {
             const errTxt = (up && up.error) || (saved && saved.error) || 'Permiso de Google Drive pendiente';
             showToast(`❌ No se pudo guardar en la nube: ${errTxt}`, "error");
           }
-          if (fileInput.parentNode) document.body.removeChild(fileInput);
         });
-      } else {
-        if (fileInput.parentNode) document.body.removeChild(fileInput);
       }
+      if (fileInput.parentNode) document.body.removeChild(fileInput);
     };
     fileInput.click();
   }
@@ -2821,14 +3607,16 @@
   async function deleteProduct(prodId) {
     const prod = state.products.find(p => p.id === prodId);
     if (!prod) return;
-    if (confirm(`¿Estás segura de eliminar "${prod.nombre}" del catálogo? (También se eliminará su foto en Google Drive)`)) {
+    if (confirm(`¿Estás segura de eliminar "${prod.nombre}" del catálogo? (También se eliminarán sus fotos en Google Drive)`)) {
       state.products = state.products.filter(p => p.id !== prodId);
       saveData();
       renderCategories();
+      renderColorFilterBar();
       renderProducts();
+      syncGalleriesFallbackToCloud();
       const res = await callCloudApi('delete_product', { id: prodId }, 'POST');
       if (res && res.success) {
-        showToast("☁️ Insumo y foto eliminados de la nube", "success");
+        showToast("☁️ Insumo y fotos eliminados de la nube", "success");
       } else {
         showToast("🗑️ Insumo eliminado localmente", "info");
       }
@@ -2869,6 +3657,11 @@
       }
     });
 
+    // Galería multi-foto limpia (evitando duplicados con la principal)
+    const cleanGallery = (editorGalleryUrls || [])
+      .map(u => String(u || '').trim())
+      .filter((u, idx, arr) => u && u !== img && arr.indexOf(u) === idx);
+
     let targetProd = null;
     if (id) {
       // Editar existente
@@ -2886,6 +3679,11 @@
           prod.colores = collectedTones;
         } else {
           delete prod.colores;
+        }
+        if (cleanGallery.length > 0) {
+          prod.galeria = cleanGallery;
+        } else {
+          delete prod.galeria;
         }
         targetProd = prod;
       }
@@ -2908,6 +3706,7 @@
         imagenURL: img
       };
       if (collectedTones.length > 0) newProd.colores = collectedTones;
+      if (cleanGallery.length > 0) newProd.galeria = cleanGallery;
       state.products.unshift(newProd);
       targetProd = newProd;
     }
@@ -2915,6 +3714,7 @@
     saveData();
     refreshCartPricesFromCatalog();
     renderCategories();
+    renderColorFilterBar();
     renderProducts();
     updateCartUI();
     document.getElementById('modal-product-editor').style.display = 'none';
@@ -2924,12 +3724,20 @@
     showToast(`☁️ Guardando "${name}" en la nube...`, "info");
 
     if (targetProd) {
+      syncGalleriesFallbackToCloud();
       const res = await callCloudApi('save_product', targetProd, 'POST');
       if (res && res.success && res.data && res.data.product) {
         const idx = state.products.findIndex(p => p.id === targetProd.id);
-        if (idx >= 0) state.products[idx] = res.data.product;
+        if (idx >= 0) {
+          const mergedProd = Object.assign({}, res.data.product);
+          if ((!mergedProd.galeria || mergedProd.galeria.length === 0) && Array.isArray(targetProd.galeria) && targetProd.galeria.length > 0) {
+            mergedProd.galeria = targetProd.galeria.slice();
+          }
+          state.products[idx] = mergedProd;
+        }
         saveData();
         refreshCartPricesFromCatalog();
+        renderColorFilterBar();
         renderProducts();
         updateCartUI();
         const pubBcv = getPublicBcvPrice(res.data.product.precioUSD);
@@ -2941,16 +3749,11 @@
   }
 
   // ============================================================================
-  // ATAJOS SEPARADOS: MODO EDICIÓN vs APP INTERNA (FINANZAS)
+  // ATAJOS SEPARADOS & SEGURIDAD ESTRICTA POR USUARIO (PIN INDIVIDUAL)
   // ============================================================================
   function initAdminSecurityAndShortcuts() {
-    const ADMIN_PIN = String(state.config.adminPin || "2026");
-    const VALID_PINS = [ADMIN_PIN, "1234", "2026"];
     const editorBar = document.getElementById('editor-control-bar');
     const footerAdminBox = document.getElementById('footer-admin-box');
-    const urlParams = new URLSearchParams(window.location.search);
-    const hasAdminParam = VALID_PINS.includes(String(urlParams.get('admin') || '')) || window.location.hash === '#admin';
-    const hasEditorParam = urlParams.get('editor') === '1' || window.location.hash === '#editor';
     const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true';
 
     function unlockAdminFeatures() {
@@ -2960,11 +3763,78 @@
       if (footerAdminBox) footerAdminBox.style.display = 'block';
     }
 
-    if (hasAdminParam || hasEditorParam || hasSessionAuth) {
+    // Solo mantener desbloqueo si ya existe sesión autenticada en esta pestaña (sin bypass por URL)
+    if (hasSessionAuth) {
       unlockAdminFeatures();
-      if (hasEditorParam) {
-        setTimeout(() => { if (!state.isEditMode) toggleLiveEditMode(); }, 300);
+    }
+
+    let pendingAuthMode = 'editor';
+    const pinModal = document.getElementById('modal-web-pin-auth');
+    const pinForm = document.getElementById('form-web-pin-auth');
+    const pinUserSel = document.getElementById('web-pin-user');
+    const pinInput = document.getElementById('web-pin-input');
+    const pinErrEl = document.getElementById('web-pin-error');
+    const pinTitleEl = document.getElementById('web-pin-modal-title');
+    const pinSubEl = document.getElementById('web-pin-modal-sub');
+    const pinSubmitBtn = document.getElementById('btn-submit-web-pin');
+    const closeWebPin = () => { if (pinModal) pinModal.style.display = 'none'; };
+
+    const btnCloseWebPin = document.getElementById('btn-close-web-pin');
+    const btnCancelWebPin = document.getElementById('btn-cancel-web-pin');
+    if (btnCloseWebPin) btnCloseWebPin.addEventListener('click', closeWebPin);
+    if (btnCancelWebPin) btnCancelWebPin.addEventListener('click', closeWebPin);
+
+    function openWebPinModal(mode) {
+      pendingAuthMode = mode || 'editor';
+      if (!pinModal) return;
+      const lastUser = normalizePinUserId(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely');
+      if (pinUserSel) pinUserSel.value = lastUser;
+      if (pinInput) pinInput.value = '';
+      if (pinErrEl) { pinErrEl.style.display = 'none'; pinErrEl.textContent = ''; }
+      if (pinTitleEl) {
+        pinTitleEl.textContent = pendingAuthMode === 'admin' ? '💼 Acceso App Interna' : '✏️ Acceso Modo Edición';
       }
+      if (pinSubEl) {
+        pinSubEl.textContent = 'Selecciona tu usuario e ingresa tu PIN personal (sin claves por defecto si ya lo cambiaste):';
+      }
+      pinModal.style.display = 'flex';
+      setTimeout(() => { if (pinInput) pinInput.focus(); }, 60);
+    }
+
+    if (pinForm) {
+      pinForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const selectedUser = normalizePinUserId(pinUserSel ? pinUserSel.value : 'iyasely');
+        const entered = pinInput ? pinInput.value.trim() : '';
+        if (!entered) return;
+
+        let valid = verifyUserPinLocal(selectedUser, entered);
+        if (!valid) {
+          // Refrescar desde la nube una vez por si el PIN se cambió desde otro dispositivo
+          if (pinSubmitBtn) { pinSubmitBtn.disabled = true; pinSubmitBtn.textContent = '⏳ Verificando...'; }
+          try { await syncCatalogFromCloud(); } catch (err) {}
+          valid = verifyUserPinLocal(selectedUser, entered);
+          if (pinSubmitBtn) { pinSubmitBtn.disabled = false; pinSubmitBtn.textContent = '🔓 Validar PIN'; }
+        }
+
+        if (valid) {
+          sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
+          sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', selectedUser);
+          closeWebPin();
+          if (pendingAuthMode === 'admin') {
+            window.location.href = 'admin.html';
+          } else {
+            unlockAdminFeatures();
+            if (!state.isEditMode) toggleLiveEditMode();
+          }
+        } else {
+          if (pinErrEl) {
+            pinErrEl.textContent = '❌ PIN incorrecto para el usuario seleccionado.';
+            pinErrEl.style.display = 'block';
+          }
+          if (pinInput) { pinInput.value = ''; pinInput.focus(); }
+        }
+      });
     }
 
     // A. Atajo directo para ACTIVAR MODO EDICIÓN EN PANTALLA:
@@ -2978,13 +3848,7 @@
         toggleLiveEditMode();
         return;
       }
-      const pin = prompt("✏️ MODO EDICIÓN EN VIVO\nIngrese el PIN de seguridad (1234 o 2026):");
-      if (pin !== null && VALID_PINS.includes(pin.trim())) {
-        unlockAdminFeatures();
-        toggleLiveEditMode();
-      } else if (pin !== null) {
-        alert("❌ PIN de seguridad incorrecto.");
-      }
+      openWebPinModal('editor');
     }
 
     // B. Atajo directo para ENTRAR A LA APP INTERNA (admin.html - Finanzas):
@@ -2993,13 +3857,7 @@
         window.location.href = 'admin.html';
         return;
       }
-      const pin = prompt("💼 APP INTERNA & FINANZAS\nIngrese el PIN de seguridad (1234 o 2026):");
-      if (pin !== null && VALID_PINS.includes(pin.trim())) {
-        sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
-        window.location.href = 'admin.html';
-      } else if (pin !== null) {
-        alert("❌ PIN de seguridad incorrecto.");
-      }
+      openWebPinModal('admin');
     }
 
     window._TY_triggerLiveEditor = triggerLiveEditor;
@@ -3599,20 +4457,46 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         if (file) {
           const inputImg = document.getElementById('pe-input-img');
           const previewImg = document.getElementById('pe-img-preview');
+          const statusEl = document.getElementById('pe-upload-status');
           const oldUrl = inputImg ? inputImg.value.trim() : '';
           const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
-          compressAndReadImage(file, async (dataUrl) => {
+          openPhotoCropperModal(file, async (dataUrl) => {
             if (previewImg) previewImg.src = dataUrl;
+            if (statusEl) statusEl.textContent = '☁️ Subiendo a Drive...';
             const up = await uploadPhotoToCloud(dataUrl, file.name || 'insumo.jpg', 'productos', oldUrl, prodId);
             if (inputImg) inputImg.value = up.url;
-            if (previewImg) previewImg.src = up.url;
+            if (previewImg) previewImg.src = resolveImgPath(up.url);
             if (up.ok) {
-              showToast("☁️ Foto subida a Google Drive. Presiona 'Guardar en Catálogo' para confirmar.", "success");
+              if (statusEl) statusEl.textContent = '✅ Foto 1080×1080 en Drive';
+              showToast("☁️ Foto 1080×1080 subida a Drive. Presiona 'Guardar en Catálogo'.", "success");
             } else {
+              if (statusEl) statusEl.textContent = '⚠️ Solo local';
               showToast(`❌ Error subiendo foto a Drive: ${up.error || 'autoriza Google Drive en Apps Script'}`, "error");
             }
           });
+          peFileInput.value = '';
         }
+      });
+    }
+
+    const peGalleryInput = document.getElementById('pe-gallery-upload-input');
+    if (peGalleryInput) {
+      peGalleryInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prodId = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
+        openPhotoCropperModal(file, async (dataUrl) => {
+          showToast('☁️ Subiendo foto adicional 1080×1080 a Drive...', 'info');
+          const up = await uploadPhotoToCloud(dataUrl, `gal_${file.name || 'foto.jpg'}`, 'productos', '', prodId);
+          editorGalleryUrls.push(up.url);
+          renderEditorGallery();
+          if (up.ok) {
+            showToast('☁️ Foto agregada a la galería. Presiona "Guardar en Catálogo".', 'success');
+          } else {
+            showToast('💾 Foto agregada localmente a la galería.', 'info');
+          }
+        });
+        peGalleryInput.value = '';
       });
     }
 
@@ -4040,6 +4924,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     updateCartItemQty,
     removeCartItem,
     openEditProduct,
+    openProductLightbox,
     quickChangePhoto,
     deleteProduct,
     toggleLiveEditMode,
@@ -4077,6 +4962,8 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     renderProducts();
     updateCartUI();
     setupEventListeners();
+    initProductLightboxControls();
+    initPhotoCropperControls();
     loadBannerSettings();
     loadEditsFromStorage();
     checkForForcedCacheUpdate();
