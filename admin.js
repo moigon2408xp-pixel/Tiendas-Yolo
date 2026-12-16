@@ -356,7 +356,7 @@
 
 
   // ============================================================================
-  // SEGURIDAD & MULTI-USUARIO CON PIN DE ACCESO
+  // SEGURIDAD & MULTI-USUARIO CON PIN INDIVIDUAL CIFRADO (SHA-256 EN LA NUBE)
   // ============================================================================
   const ADMIN_USERS = {
     carlos: {
@@ -381,12 +381,111 @@
   // Compatibilidad con sesiones previas
   ADMIN_USERS.yaceli = ADMIN_USERS.iyasely;
 
+  function sha256HexAdmin(str) {
+    const utf8 = unescape(encodeURIComponent(String(str)));
+    const rightRotate = (v, amt) => (v >>> amt) | (v << (32 - amt));
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const bitLen = utf8.length * 8;
+    const hash = sha256HexAdmin._h || (sha256HexAdmin._h = []);
+    const k = sha256HexAdmin._k || (sha256HexAdmin._k = []);
+    if (hash.length === 0) {
+      let primeCounter = 0;
+      const isComp = {};
+      for (let cand = 2; primeCounter < 64; cand++) {
+        if (!isComp[cand]) {
+          for (let i = 0; i < 313; i += cand) isComp[i] = cand;
+          if (primeCounter < 8) hash[primeCounter] = (Math.pow(cand, 0.5) * maxWord) | 0;
+          k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
+        }
+      }
+    }
+    const h = hash.slice(0);
+    let padStr = utf8 + '\x80';
+    while ((padStr.length % 64) !== 56) padStr += '\x00';
+    for (let i = 0; i < padStr.length; i++) {
+      words[i >> 2] |= padStr.charCodeAt(i) << ((3 - (i % 4)) * 8);
+    }
+    words[words.length] = (bitLen / maxWord) | 0;
+    words[words.length] = bitLen | 0;
+    for (let j = 0; j < words.length;) {
+      const w = words.slice(j, j += 16);
+      const oldH = h.slice(0);
+      for (let i = 0; i < 64; i++) {
+        const w15 = w[i - 15], w2 = w[i - 2];
+        const a = h[0], e = h[4];
+        const t1 = h[7]
+          + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+          + ((e & h[5]) ^ ((~e) & h[6]))
+          + k[i]
+          + (w[i] = (i < 16) ? w[i] : (
+            w[i - 16]
+            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+            + w[i - 7]
+            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+          ) | 0);
+        const t2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+          + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
+        h.unshift((t1 + t2) | 0);
+        h[4] = (h[4] + t1) | 0;
+        h.pop();
+      }
+      for (let i = 0; i < 8; i++) h[i] = (h[i] + oldH[i]) | 0;
+    }
+    let out = '';
+    for (let i = 0; i < 8; i++) {
+      for (let j = 3; j >= 0; j--) {
+        const b = (h[i] >> (j * 8)) & 255;
+        out += (b < 16 ? '0' : '') + b.toString(16);
+      }
+    }
+    return out;
+  }
+
+  function normalizePinUserIdAdmin(uid) {
+    const k = String(uid || 'carlos').toLowerCase().trim();
+    if (k === 'yaceli') return 'iyasely';
+    return (k === 'carlos' || k === 'iyasely' || k === 'moises') ? k : 'carlos';
+  }
+
+  function hashUserPinAdmin(userId, rawPin) {
+    const uid = normalizePinUserIdAdmin(userId);
+    return 'sha256:' + sha256HexAdmin(`TY_YOLO_PIN_V23:${uid}:${String(rawPin || '').trim()}`);
+  }
+
+  function verifyUserPinAdmin(userId, enteredPin) {
+    const uid = normalizePinUserIdAdmin(userId);
+    const cleanPin = String(enteredPin || '').trim();
+    if (!cleanPin) return false;
+    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
+      ? state.config.userPinHashes
+      : {};
+    // Si este usuario ya personalizó su PIN, SOLO vale su hash actual (nunca 1234 ni 2026)
+    if (hashes[uid]) {
+      return hashUserPinAdmin(uid, cleanPin) === hashes[uid];
+    }
+    const userObj = ADMIN_USERS[uid] || ADMIN_USERS.carlos;
+    return cleanPin === userObj.pin;
+  }
+
+  function syncGalleriesFallbackAdmin() {
+    try {
+      const map = {};
+      (state.products || []).forEach(p => {
+        if (p && p.id && Array.isArray(p.galeria) && p.galeria.length > 0) {
+          map[p.id] = p.galeria.filter(Boolean);
+        }
+      });
+      syncWithSheets('update_config', { key: 'PRODUCT_GALLERIES_JSON', value: JSON.stringify(map) }, true);
+    } catch (e) {}
+  }
+
   function checkAuthentication() {
     const isAuth = sessionStorage.getItem(PIN_SESSION_KEY);
     const pinModal = document.getElementById('pin-lock-modal');
     if (!pinModal) return;
 
-    const activeUserId = sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos';
+    const activeUserId = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
     const profileNameEl = document.getElementById('admin-profile-name');
     if (profileNameEl && ADMIN_USERS[activeUserId]) {
       profileNameEl.textContent = ADMIN_USERS[activeUserId].name;
@@ -406,18 +505,29 @@
     }
   }
 
-  function handleUnlock() {
+  async function handleUnlock() {
     const userSelect = document.getElementById('select-admin-user');
-    const selectedUserId = userSelect ? userSelect.value : 'carlos';
+    const selectedUserId = normalizePinUserIdAdmin(userSelect ? userSelect.value : 'carlos');
     const userObj = ADMIN_USERS[selectedUserId] || ADMIN_USERS.carlos;
 
     const input = document.getElementById('input-admin-pin');
-    const enteredPin = input.value.trim();
+    const unlockBtn = document.getElementById('btn-unlock-pin');
+    const enteredPin = input ? input.value.trim() : '';
+    if (!enteredPin) {
+      showToast('Ingresa tu PIN personal.', 'error');
+      return;
+    }
 
-    // Moisés puede usar el PIN configurado en Ajustes o su predeterminado 2026
-    const expectedPin = (selectedUserId === 'moises' && state.config.adminPin) ? String(state.config.adminPin) : userObj.pin;
+    let valid = verifyUserPinAdmin(selectedUserId, enteredPin);
+    if (!valid && state.config.sheetsApiUrl) {
+      // Consultar una vez en la nube por si el PIN se cambió recientemente en otro dispositivo
+      if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = '⏳ Verificando PIN...'; }
+      try { await syncCatalogFromCloudAdmin(true); } catch (e) {}
+      valid = verifyUserPinAdmin(selectedUserId, enteredPin);
+      if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.textContent = '🔓 Ingresar al Sistema'; }
+    }
 
-    if (enteredPin === expectedPin) {
+    if (valid) {
       sessionStorage.setItem(PIN_SESSION_KEY, 'true');
       sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', selectedUserId);
       const profileNameEl = document.getElementById('admin-profile-name');
@@ -426,9 +536,11 @@
       showToast(`¡Bienvenido, ${userObj.name}!`, "success");
       renderAllAdminModules();
     } else {
-      showToast(`PIN incorrecto para ${userObj.role}.`, "error");
-      input.value = '';
-      input.focus();
+      showToast(`PIN incorrecto para ${userObj.name}.`, "error");
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
     }
   }
 
@@ -582,13 +694,30 @@
 
   function normalizeSheetProduct(r) {
     if (!r) return null;
-    if (r.id && r.nombre !== undefined) return r;
+    if (r.id && r.nombre !== undefined) {
+      if (!Array.isArray(r.galeria) && r.Galeria_JSON) {
+        try {
+          const pg = JSON.parse(String(r.Galeria_JSON));
+          if (Array.isArray(pg) && pg.length > 0) r.galeria = pg.filter(Boolean);
+        } catch (e) {}
+      }
+      return r;
+    }
     let colores = [];
     if (r.Colores_JSON) {
       try {
         const parsed = JSON.parse(String(r.Colores_JSON));
         if (Array.isArray(parsed)) colores = parsed;
       } catch (e) {}
+    }
+    let galeria = [];
+    if (r.Galeria_JSON) {
+      try {
+        const parsedG = JSON.parse(String(r.Galeria_JSON));
+        if (Array.isArray(parsedG)) galeria = parsedG.map(u => String(u || '').trim()).filter(Boolean);
+      } catch (e) {}
+    } else if (Array.isArray(r.galeria)) {
+      galeria = r.galeria.map(u => String(u || '').trim()).filter(Boolean);
     }
     let img = String(r.Imagen_URL || r.imagenURL || 'logo-yolo.png').trim();
     if (img === 'assets/logo-yolo.jpeg' || img === 'logo-yolo.jpeg') img = 'logo-yolo.png';
@@ -608,6 +737,7 @@
       imagenURL: img
     };
     if (colores.length > 0) obj.colores = colores;
+    if (galeria.length > 0) obj.galeria = galeria;
     return obj;
   }
 
@@ -832,6 +962,27 @@
         if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
         if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
+        if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
+        if (cc.USER_PIN_HASHES_JSON) {
+          try {
+            const parsedHashes = JSON.parse(String(cc.USER_PIN_HASHES_JSON));
+            if (parsedHashes && typeof parsedHashes === 'object') {
+              state.config.userPinHashes = parsedHashes;
+            }
+          } catch (e) {}
+        }
+        if (cc.PRODUCT_GALLERIES_JSON) {
+          try {
+            const galMap = JSON.parse(String(cc.PRODUCT_GALLERIES_JSON));
+            if (galMap && typeof galMap === 'object') {
+              state.products.forEach(p => {
+                if ((!Array.isArray(p.galeria) || p.galeria.length === 0) && Array.isArray(galMap[p.id]) && galMap[p.id].length > 0) {
+                  p.galeria = galMap[p.id].filter(Boolean);
+                }
+              });
+            }
+          } catch (e) {}
+        }
       }
       saveState();
       renderAllAdminModules();
@@ -1637,6 +1788,13 @@
       const marginColor = marginUSD >= 0 ? '#10b981' : '#ef4444';
       const marginSign = marginUSD >= 0 ? '+' : '-';
       const marginAbs = Math.abs(marginUSD).toFixed(2);
+      const tonesCount = Array.isArray(prod.colores) ? prod.colores.length : 0;
+      const galCount = Array.isArray(prod.galeria) ? prod.galeria.length : 0;
+      const metaBadges = [
+        prod.unidad || 'Unidad',
+        tonesCount > 0 ? `🎨 ${tonesCount} ${tonesCount === 1 ? 'tono' : 'tonos'}` : '',
+        galCount > 0 ? `📷 +${galCount}` : ''
+      ].filter(Boolean).join(' · ');
       return `
         <tr>
           <td>
@@ -1644,7 +1802,7 @@
               <img src="${prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
               <div>
                 <strong>${prod.nombre}</strong>
-                <div style="font-size:0.74rem; color:var(--text-muted);">${prod.unidad || 'Unidad'}</div>
+                <div style="font-size:0.74rem; color:var(--text-muted);">${metaBadges}</div>
               </div>
             </div>
           </td>
@@ -2788,7 +2946,340 @@
   }
 
   // ============================================================================
-  // FORMULARIO DE PRODUCTO CON SKU ÚNICO
+  // ENCUADRADOR INTERACTIVO 1080×1080 (BACKOFFICE) + GALERÍA + TONOS
+  // ============================================================================
+  const adminCropperState = {
+    img: null,
+    scale: 1,
+    baseScale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    rotation: 0,
+    bgColor: '#ffffff',
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    onConfirm: null
+  };
+
+  function drawAdminCropperCanvas() {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !adminCropperState.img) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    ctx.save();
+    ctx.fillStyle = adminCropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.translate(size / 2 + adminCropperState.offsetX, size / 2 + adminCropperState.offsetY);
+    ctx.rotate((adminCropperState.rotation * Math.PI) / 180);
+    const totalScale = adminCropperState.baseScale * adminCropperState.scale;
+    const drawW = adminCropperState.img.width * totalScale;
+    const drawH = adminCropperState.img.height * totalScale;
+    ctx.drawImage(adminCropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  function exportAdminCropper1080() {
+    if (!adminCropperState.img) return null;
+    const previewCanvas = document.getElementById('cropper-canvas');
+    const previewSize = previewCanvas ? previewCanvas.width : 600;
+    const OUT_SIZE = 1080;
+    const ratio = OUT_SIZE / previewSize;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = OUT_SIZE;
+    outCanvas.height = OUT_SIZE;
+    const ctx = outCanvas.getContext('2d');
+    ctx.fillStyle = adminCropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, OUT_SIZE, OUT_SIZE);
+
+    ctx.save();
+    ctx.translate(OUT_SIZE / 2 + adminCropperState.offsetX * ratio, OUT_SIZE / 2 + adminCropperState.offsetY * ratio);
+    ctx.rotate((adminCropperState.rotation * Math.PI) / 180);
+    const totalScale = adminCropperState.baseScale * adminCropperState.scale * ratio;
+    const drawW = adminCropperState.img.width * totalScale;
+    const drawH = adminCropperState.img.height * totalScale;
+    ctx.drawImage(adminCropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+    return outCanvas.toDataURL('image/jpeg', 0.88);
+  }
+
+  function setAdminCropperZoomUI(newScale) {
+    const clamped = Math.max(0.45, Math.min(3, Number(newScale) || 1));
+    adminCropperState.scale = clamped;
+    const slider = document.getElementById('cropper-zoom-slider');
+    const label = document.getElementById('cropper-zoom-label');
+    if (slider) slider.value = clamped.toFixed(2);
+    if (label) label.textContent = `${Math.round(clamped * 100)}%`;
+    drawAdminCropperCanvas();
+  }
+
+  function fitAdminCropperImage(mode = 'contain') {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !adminCropperState.img) return;
+    const size = canvas.width;
+    const isRotated = (Math.abs(adminCropperState.rotation) % 180) === 90;
+    const iw = isRotated ? adminCropperState.img.height : adminCropperState.img.width;
+    const ih = isRotated ? adminCropperState.img.width : adminCropperState.img.height;
+    const containScale = Math.min(size / iw, size / ih);
+    const coverScale = Math.max(size / iw, size / ih);
+    adminCropperState.baseScale = containScale;
+    adminCropperState.offsetX = 0;
+    adminCropperState.offsetY = 0;
+    const targetZoom = mode === 'cover' ? Math.min(3, coverScale / containScale) : 1;
+    setAdminCropperZoomUI(targetZoom);
+  }
+
+  function openPhotoCropperAdmin(file, onConfirmCallback) {
+    if (!file) return;
+    const modal = document.getElementById('modal-photo-cropper');
+    if (!modal) {
+      compressImageAdmin(file, onConfirmCallback);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      const img = new Image();
+      img.onload = function () {
+        adminCropperState.img = img;
+        adminCropperState.rotation = 0;
+        adminCropperState.bgColor = '#ffffff';
+        adminCropperState.onConfirm = onConfirmCallback;
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+          dot.classList.toggle('active', dot.dataset.cropBg === '#ffffff');
+        });
+        const aspect = img.width / Math.max(1, img.height);
+        fitAdminCropperImage((aspect >= 0.88 && aspect <= 1.14) ? 'cover' : 'contain');
+        modal.style.display = 'flex';
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function initPhotoCropperAdmin() {
+    const modal = document.getElementById('modal-photo-cropper');
+    const stage = document.getElementById('cropper-stage-wrap');
+    const slider = document.getElementById('cropper-zoom-slider');
+    const btnIn = document.getElementById('btn-cropper-zoom-in');
+    const btnOut = document.getElementById('btn-cropper-zoom-out');
+    const btnFit = document.getElementById('btn-cropper-fit');
+    const btnFill = document.getElementById('btn-cropper-fill');
+    const btnRot = document.getElementById('btn-cropper-rotate');
+    const btnCancel = document.getElementById('btn-cropper-cancel');
+    const btnClose = document.getElementById('btn-cropper-close');
+    const btnConfirm = document.getElementById('btn-cropper-confirm');
+
+    const closeCropper = () => {
+      if (modal) modal.style.display = 'none';
+      adminCropperState.onConfirm = null;
+    };
+
+    if (btnCancel) btnCancel.addEventListener('click', closeCropper);
+    if (btnClose) btnClose.addEventListener('click', closeCropper);
+    if (slider) slider.addEventListener('input', () => setAdminCropperZoomUI(parseFloat(slider.value)));
+    if (btnIn) btnIn.addEventListener('click', () => setAdminCropperZoomUI(adminCropperState.scale + 0.12));
+    if (btnOut) btnOut.addEventListener('click', () => setAdminCropperZoomUI(adminCropperState.scale - 0.12));
+    if (btnFit) btnFit.addEventListener('click', () => fitAdminCropperImage('contain'));
+    if (btnFill) btnFill.addEventListener('click', () => fitAdminCropperImage('cover'));
+    if (btnRot) {
+      btnRot.addEventListener('click', () => {
+        adminCropperState.rotation = (adminCropperState.rotation + 90) % 360;
+        fitAdminCropperImage('contain');
+      });
+    }
+
+    document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+      dot.addEventListener('click', () => {
+        adminCropperState.bgColor = dot.dataset.cropBg || '#ffffff';
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(d => d.classList.remove('active'));
+        dot.classList.add('active');
+        drawAdminCropperCanvas();
+      });
+    });
+
+    if (stage) {
+      const getCanvasRatio = () => {
+        const c = document.getElementById('cropper-canvas');
+        const rect = stage.getBoundingClientRect();
+        return (c && rect.width > 0) ? (c.width / rect.width) : 2;
+      };
+      stage.addEventListener('pointerdown', (e) => {
+        adminCropperState.isDragging = true;
+        adminCropperState.startX = e.clientX;
+        adminCropperState.startY = e.clientY;
+        try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      stage.addEventListener('pointermove', (e) => {
+        if (!adminCropperState.isDragging) return;
+        const r = getCanvasRatio();
+        adminCropperState.offsetX += (e.clientX - adminCropperState.startX) * r;
+        adminCropperState.offsetY += (e.clientY - adminCropperState.startY) * r;
+        adminCropperState.startX = e.clientX;
+        adminCropperState.startY = e.clientY;
+        drawAdminCropperCanvas();
+      });
+      const stopDrag = () => { adminCropperState.isDragging = false; };
+      stage.addEventListener('pointerup', stopDrag);
+      stage.addEventListener('pointercancel', stopDrag);
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.08 : -0.08;
+        setAdminCropperZoomUI(adminCropperState.scale + delta);
+      }, { passive: false });
+    }
+
+    if (btnConfirm) {
+      btnConfirm.addEventListener('click', () => {
+        const dataUrl = exportAdminCropper1080();
+        const cb = adminCropperState.onConfirm;
+        closeCropper();
+        if (dataUrl && typeof cb === 'function') cb(dataUrl);
+      });
+    }
+  }
+
+  let adminGalleryUrls = [];
+
+  function ensureAdminCategoryOption(selectEl, catValue) {
+    if (!selectEl || !catValue) return;
+    const exists = Array.from(selectEl.options).some(o => o.value === catValue);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = catValue;
+      opt.textContent = catValue;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function renderAdminGallery() {
+    const container = document.getElementById('admin-gallery-container');
+    if (!container) return;
+    if (!adminGalleryUrls || adminGalleryUrls.length === 0) {
+      container.innerHTML = '<div class="pe-gallery-empty">Sin fotos adicionales aún. Pulsa <strong>+ Añadir Foto</strong> para cargar más vistas del insumo.</div>';
+      return;
+    }
+    container.innerHTML = adminGalleryUrls.map((url, idx) => `
+      <div class="pe-gallery-item">
+        <img src="${url || 'logo-yolo.png'}" alt="Foto ${idx + 2}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+        <div class="pe-gallery-item-actions">
+          <button type="button" class="pe-gallery-mini-btn" data-admin-gal-main="${idx}" title="Usar como principal">⭐</button>
+          <button type="button" class="pe-gallery-mini-btn del" data-admin-gal-del="${idx}" title="Quitar foto">✕</button>
+        </div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('[data-admin-gal-main]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.adminGalMain);
+        const picked = adminGalleryUrls[idx];
+        const mainInp = document.getElementById('prod-image-url');
+        const mainPrev = document.getElementById('prod-image-preview');
+        if (!picked || !mainInp) return;
+        const prevMain = mainInp.value.trim();
+        mainInp.value = picked;
+        if (mainPrev) mainPrev.src = picked;
+        adminGalleryUrls.splice(idx, 1);
+        if (prevMain && prevMain !== 'logo-yolo.png' && prevMain !== picked) {
+          adminGalleryUrls.unshift(prevMain);
+        }
+        renderAdminGallery();
+        showToast('⭐ Foto establecida como principal.', 'success');
+      });
+    });
+
+    container.querySelectorAll('[data-admin-gal-del]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.adminGalDel);
+        adminGalleryUrls.splice(idx, 1);
+        renderAdminGallery();
+      });
+    });
+  }
+
+  function addAdminToneRow(name = '', hex = '#d585ac', imgUrl = '') {
+    const container = document.getElementById('admin-tones-container');
+    if (!container) return;
+
+    const safeName = String(name || '').replace(/"/g, '&quot;');
+    const safeImg = String(imgUrl || '').replace(/"/g, '&quot;');
+    const hasCustomPhoto = !!(imgUrl && imgUrl !== 'logo-yolo.png');
+
+    const row = document.createElement('div');
+    row.className = 'pe-tone-row';
+    row.innerHTML = `
+      <div class="pe-tone-row-top">
+        <input type="color" class="pe-tone-color" value="${hex || '#d585ac'}" title="Elegir color del tono">
+        <input type="text" class="pe-tone-name form-input" value="${safeName}" placeholder="Nombre del tono / color (ej: Rosado, Blanco, Nude)">
+        <button type="button" class="btn-delete-tone" title="Eliminar tono">✕</button>
+      </div>
+      <div class="pe-tone-row-bottom">
+        <div class="pe-tone-img-wrap">
+          <img src="${imgUrl || 'logo-yolo.png'}" alt="Tono" class="pe-tone-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+          <label class="pe-tone-upload-btn" title="Subir y encuadrar foto para este color">
+            📷 ${hasCustomPhoto ? 'Cambiar foto' : 'Subir foto (1080×1080)'}
+            <input type="file" class="pe-tone-file-input" accept="image/*" style="display:none;">
+          </label>
+          <span class="pe-tone-photo-status">${hasCustomPhoto ? '✅ Foto lista' : 'Usará foto principal'}</span>
+          <input type="hidden" class="pe-tone-img" value="${safeImg}">
+        </div>
+      </div>
+    `;
+
+    const fileInput = row.querySelector('.pe-tone-file-input');
+    const imgInput = row.querySelector('.pe-tone-img');
+    const thumbImg = row.querySelector('.pe-tone-thumb');
+    const statusLbl = row.querySelector('.pe-tone-photo-status');
+    const delBtn = row.querySelector('.btn-delete-tone');
+
+    if (fileInput) {
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prevToneUrl = imgInput.value.trim();
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          thumbImg.src = dataUrl;
+          if (statusLbl) statusLbl.textContent = '☁️ Subiendo...';
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: file.name || 'tono.jpg',
+            subfolder: 'tonos',
+            oldUrl: prevToneUrl,
+            productId: prodId
+          }, true);
+          if (res && res.success && res.data && res.data.url) {
+            imgInput.value = res.data.url;
+            thumbImg.src = res.data.url;
+            if (statusLbl) statusLbl.textContent = '☁️ Guardada en Drive';
+            showToast('☁️ Foto de tono 1080×1080 subida a Drive.', 'success');
+          } else {
+            imgInput.value = dataUrl;
+            if (statusLbl) statusLbl.textContent = '💾 Local';
+            showToast('💾 Foto de tono cargada localmente.', 'info');
+          }
+        });
+        fileInput.value = '';
+      });
+    }
+
+    if (delBtn) delBtn.addEventListener('click', () => row.remove());
+    container.appendChild(row);
+  }
+
+  function renderAdminTones(tonesList) {
+    const container = document.getElementById('admin-tones-container');
+    if (!container) return;
+    container.innerHTML = '';
+    (tonesList || []).forEach(t => {
+      addAdminToneRow(t.nombre || '', t.hex || '#d585ac', t.imagenURL || '');
+    });
+    const addBtn = document.getElementById('btn-admin-add-tone');
+    if (addBtn) addBtn.onclick = () => addAdminToneRow('', '#d585ac', '');
+  }
+
+  // ============================================================================
+  // FORMULARIO DE PRODUCTO CON SKU ÚNICO, TONOS Y GALERÍA
   // ============================================================================
   function openProductModal(prod = null) {
     const modal = document.getElementById('modal-product-entry');
@@ -2798,12 +3289,17 @@
     if (!modal || !form) return;
 
     const delBtn = document.getElementById('btn-delete-product-admin');
+    const catSel = document.getElementById('prod-category');
+    const statusEl = document.getElementById('prod-upload-status');
     form.reset();
+    if (statusEl) statusEl.textContent = '';
+
     if (prod) {
       title.textContent = "✏️ Editar Insumo";
       document.getElementById('prod-id').value = prod.id;
       document.getElementById('prod-name').value = prod.nombre;
-      document.getElementById('prod-category').value = prod.categoria;
+      ensureAdminCategoryOption(catSel, prod.categoria);
+      if (catSel) catSel.value = prod.categoria;
       skuInput.value = prod.sku || generateUniqueProductSKU(prod.categoria, state.products);
       document.getElementById('prod-desc').value = prod.descripcion || '';
       const imgInput = document.getElementById('prod-image-url');
@@ -2816,12 +3312,20 @@
       document.getElementById('prod-stock-min').value = prod.stockMinimo || 5;
       document.getElementById('prod-featured').value = prod.destacado || 'NO';
       if (delBtn) delBtn.style.display = 'inline-block';
+      adminGalleryUrls = Array.isArray(prod.galeria) ? prod.galeria.filter(Boolean) : [];
+      renderAdminGallery();
+      renderAdminTones(prod.colores || []);
     } else {
       title.textContent = "✨ Registrar Nuevo Insumo";
       document.getElementById('prod-id').value = '';
-      const initialCat = document.getElementById('prod-category').value || 'Esmaltes y Geles';
+      const initialCat = (catSel && catSel.value) || 'Esmaltes Semipermanentes';
       skuInput.value = generateUniqueProductSKU(initialCat, state.products);
+      const imgPrev = document.getElementById('prod-image-preview');
+      if (imgPrev) imgPrev.src = 'logo-yolo.png';
       if (delBtn) delBtn.style.display = 'none';
+      adminGalleryUrls = [];
+      renderAdminGallery();
+      renderAdminTones([]);
     }
 
     updateProductBcvLivePreview();
@@ -2853,6 +3357,27 @@
       sku = generateUniqueProductSKU(category, state.products);
     }
 
+    // Recopilar tonos / colores
+    const toneRows = document.querySelectorAll('#admin-tones-container .pe-tone-row');
+    const collectedTones = [];
+    toneRows.forEach(r => {
+      const hex = r.querySelector('.pe-tone-color').value;
+      const tName = r.querySelector('.pe-tone-name').value.trim();
+      const tImg = r.querySelector('.pe-tone-img').value.trim();
+      if (tName) {
+        collectedTones.push({
+          nombre: tName,
+          hex: hex,
+          imagenURL: tImg || imgUrl
+        });
+      }
+    });
+
+    // Galería adicional limpia
+    const cleanGallery = (adminGalleryUrls || [])
+      .map(u => String(u || '').trim())
+      .filter((u, idx, arr) => u && u !== imgUrl && arr.indexOf(u) === idx);
+
     let savedObj = null;
 
     if (id) {
@@ -2868,6 +3393,10 @@
         existing.stockActual = stock;
         existing.stockMinimo = stockMin;
         existing.destacado = featured;
+        if (collectedTones.length > 0) existing.colores = collectedTones;
+        else delete existing.colores;
+        if (cleanGallery.length > 0) existing.galeria = cleanGallery;
+        else delete existing.galeria;
         savedObj = existing;
       }
     } else {
@@ -2887,6 +3416,8 @@
         activo: "SI",
         imagenURL: imgUrl
       };
+      if (collectedTones.length > 0) savedObj.colores = collectedTones;
+      if (cleanGallery.length > 0) savedObj.galeria = cleanGallery;
       state.products.push(savedObj);
     }
 
@@ -2904,6 +3435,7 @@
 
     let cloudOk = false;
     if (state.config.sheetsApiUrl && savedObj) {
+      syncGalleriesFallbackAdmin();
       const res = await syncWithSheets('save_product', savedObj, true);
       cloudOk = !!(res && res.success);
     }
@@ -3070,8 +3602,19 @@
     renderRatesReferenceUI();
     const waInput = document.getElementById('cfg-whatsapp');
     if (waInput) waInput.value = state.config.whatsappNumber || '584146553430';
-    const pinInput = document.getElementById('cfg-admin-pin');
-    if (pinInput) pinInput.value = state.config.adminPin || '2026';
+
+    // Estado visual de PINs individuales por usuario
+    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
+      ? state.config.userPinHashes
+      : {};
+    ['iyasely', 'carlos', 'moises'].forEach(uid => {
+      const badge = document.getElementById(`pin-status-${uid}`);
+      if (badge) {
+        const isCustom = !!hashes[uid];
+        badge.className = `pin-status-badge ${isCustom ? 'custom' : 'initial'}`;
+        badge.textContent = isCustom ? '✅ Personalizado' : '⚠️ PIN inicial';
+      }
+    });
     const delivKmInput = document.getElementById('cfg-delivery-per-km');
     if (delivKmInput) delivKmInput.value = 0.50;
 
@@ -3527,17 +4070,18 @@
         state.products = state.products.filter(p => p.id !== prodId);
         saveState();
         renderInventoryTable();
+        syncGalleriesFallbackAdmin();
         document.getElementById('modal-product-entry').style.display = 'none';
         const res = await syncWithSheets('delete_product', { id: prodId });
         if (res && res.success) {
-          showToast('☁️ Insumo y foto eliminados de la nube.', 'success');
+          showToast('☁️ Insumo y fotos eliminados de la nube.', 'success');
         } else {
           showToast('🗑️ Insumo eliminado localmente.', 'info');
         }
       });
     }
 
-    // Subida directa de foto a Google Drive desde el modal de Inventario
+    // Subida de foto principal con encuadrador 1080×1080 hacia Google Drive
     const prodFileAdmin = document.getElementById('prod-file-upload-admin');
     if (prodFileAdmin) {
       prodFileAdmin.addEventListener('change', (e) => {
@@ -3548,8 +4092,8 @@
         const statusEl = document.getElementById('prod-upload-status');
         const oldUrl = imgInput ? imgInput.value.trim() : '';
         const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
-        if (statusEl) statusEl.textContent = '☁️ Subiendo a Google Drive...';
-        compressImageAdmin(file, async (dataUrl) => {
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          if (statusEl) statusEl.textContent = '☁️ Subiendo 1080×1080 a Drive...';
           if (imgPrev) imgPrev.src = dataUrl;
           const res = await syncWithSheets('upload_photo', {
             base64: dataUrl,
@@ -3557,18 +4101,47 @@
             subfolder: 'productos',
             oldUrl: oldUrl,
             productId: prodId
-          });
+          }, true);
           if (res && res.success && res.data && res.data.url) {
             if (imgInput) imgInput.value = res.data.url;
             if (imgPrev) imgPrev.src = res.data.url;
-            if (statusEl) statusEl.textContent = '✅ Foto guardada en Google Drive';
-            showToast('☁️ Foto subida a Google Drive. Presiona "Guardar Insumo".', 'success');
+            if (statusEl) statusEl.textContent = '✅ Foto 1080×1080 guardada en Drive';
+            showToast('☁️ Foto 1080×1080 subida a Drive. Presiona "Guardar Insumo".', 'success');
           } else {
             if (imgInput) imgInput.value = dataUrl;
-            if (statusEl) statusEl.textContent = '⚠️ Solo local (actualiza Code.gs para Drive)';
+            if (statusEl) statusEl.textContent = '⚠️ Solo local';
             showToast('⚠️ Actualiza Code.gs en Apps Script para activar subida a Drive.', 'info');
           }
         });
+        prodFileAdmin.value = '';
+      });
+    }
+
+    // Subida de fotos adicionales a la galería (1080×1080)
+    const adminGalInput = document.getElementById('admin-gallery-upload-input');
+    if (adminGalInput) {
+      adminGalInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          showToast('☁️ Subiendo foto adicional 1080×1080 a Drive...', 'info');
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: `gal_${file.name || 'foto.jpg'}`,
+            subfolder: 'productos',
+            oldUrl: '',
+            productId: prodId
+          }, true);
+          const finalUrl = (res && res.success && res.data && res.data.url) ? res.data.url : dataUrl;
+          adminGalleryUrls.push(finalUrl);
+          renderAdminGallery();
+          showToast(
+            (res && res.success) ? '☁️ Foto añadida a la galería. Presiona "Guardar Insumo".' : '💾 Foto añadida localmente.',
+            (res && res.success) ? 'success' : 'info'
+          );
+        });
+        adminGalInput.value = '';
       });
     }
 
@@ -3818,7 +4391,6 @@
           if (topRateEl) topRateEl.textContent = `Bs. ${newRate.toFixed(2)}`;
         }
         state.config.whatsappNumber = document.getElementById('cfg-whatsapp').value.trim();
-        state.config.adminPin = document.getElementById('cfg-admin-pin').value.trim() || '2026';
         state.config.deliveryPerKm = 0.50;
         state.config.cashDiscountPercent = 0;
         const heroBgImg = document.getElementById('cfg-hero-bg-img') ? document.getElementById('cfg-hero-bg-img').value.trim() : 'hero-banner-shelf.jpg';
@@ -3828,9 +4400,78 @@
         saveState();
         renderAdminDashboard();
         renderAllAdminModules();
-        syncWithSheets('update_config', { key: 'rateBCV', value: state.config.rateBCV });
-        syncWithSheets('update_config', { key: 'cashDiscountPercent', value: state.config.cashDiscountPercent });
-        showToast("💾 Parámetros, banner y descuento en divisas actualizados con éxito.", "success");
+        syncWithSheets('update_config', { key: 'rateBCV', value: state.config.rateBCV }, true);
+        syncWithSheets('update_config', { key: 'whatsappNumber', value: state.config.whatsappNumber }, true);
+        syncWithSheets('update_config', { key: 'cashDiscountPercent', value: state.config.cashDiscountPercent }, true);
+        showToast("💾 Parámetros y banner actualizados con éxito.", "success");
+      });
+    }
+
+    // Mostrar / Ocultar inputs de PINs individuales
+    const toggleShowPins = document.getElementById('cfg-toggle-show-pins');
+    if (toggleShowPins) {
+      toggleShowPins.addEventListener('change', () => {
+        const t = toggleShowPins.checked ? 'text' : 'password';
+        ['cfg-pin-iyasely', 'cfg-pin-carlos', 'cfg-pin-moises'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.type = t;
+        });
+      });
+    }
+
+    // Guardar PINs individuales cifrados (SHA-256) en Google Sheets
+    const btnSavePins = document.getElementById('btn-save-user-pins');
+    if (btnSavePins) {
+      btnSavePins.addEventListener('click', async () => {
+        const mapInputs = [
+          { uid: 'iyasely', label: 'Iyasely', el: document.getElementById('cfg-pin-iyasely') },
+          { uid: 'carlos', label: 'Carlos', el: document.getElementById('cfg-pin-carlos') },
+          { uid: 'moises', label: 'Moisés', el: document.getElementById('cfg-pin-moises') }
+        ];
+        const nextHashes = Object.assign({}, (state.config && state.config.userPinHashes) || {});
+        const updatedNames = [];
+
+        for (const item of mapInputs) {
+          const val = item.el ? item.el.value.trim() : '';
+          if (!val) continue;
+          if (val.length < 4) {
+            showToast(`El PIN de ${item.label} debe tener al menos 4 caracteres.`, 'error');
+            if (item.el) item.el.focus();
+            return;
+          }
+          nextHashes[item.uid] = hashUserPinAdmin(item.uid, val);
+          updatedNames.push(item.label);
+        }
+
+        if (updatedNames.length === 0) {
+          showToast('Escribe al menos un nuevo PIN antes de guardar.', 'info');
+          return;
+        }
+
+        const prevText = btnSavePins.textContent;
+        btnSavePins.disabled = true;
+        btnSavePins.textContent = '☁️ Guardando PINs...';
+
+        state.config.userPinHashes = nextHashes;
+        delete state.config.adminPin;
+        saveState();
+
+        const res = await syncWithSheets('update_config', {
+          key: 'USER_PIN_HASHES_JSON',
+          value: JSON.stringify(nextHashes)
+        }, true);
+
+        btnSavePins.disabled = false;
+        btnSavePins.textContent = prevText;
+
+        mapInputs.forEach(item => { if (item.el) item.el.value = ''; });
+        loadSettingsInputs();
+
+        if (res && res.success) {
+          showToast(`🔐 PIN actualizado en la nube para: ${updatedNames.join(', ')}. La clave anterior quedó desactivada.`, 'success');
+        } else {
+          showToast(`🔐 PIN actualizado localmente para: ${updatedNames.join(', ')}. Verifica conexión a Sheets.`, 'info');
+        }
       });
     }
 
@@ -4357,6 +4998,7 @@
     loadState();
     checkAuthentication();
     setupEventListeners();
+    initPhotoCropperAdmin();
     initAdminProfileSwitcher();
     fetchLiveBcvRateAdmin(false);
     renderAllAdminModules();
