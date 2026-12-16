@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261215_v22">
+  <link rel="stylesheet" href="styles.css?v=20261216_v23">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -547,17 +547,17 @@
       
       <div style="margin-bottom:16px;">
         <label for="input-admin-pin" style="font-size:0.78rem; font-weight:700; color:var(--text-main); display:block; text-align:left; margin-bottom:5px;">
-          🔑 PIN de Seguridad:
+          🔑 PIN Personal de Seguridad:
         </label>
-        <input type="password" id="input-admin-pin" class="pin-input" maxlength="6" placeholder="••••" autocomplete="off" autofocus>
+        <input type="password" id="input-admin-pin" class="pin-input" inputmode="numeric" maxlength="10" placeholder="••••" autocomplete="off" autofocus>
       </div>
       
       <button class="btn-primary" id="btn-unlock-pin" style="width:100%; justify-content:center; padding:14px; font-weight:800; font-size:1rem; border-radius:var(--radius-pill);">
         🔓 Ingresar al Sistema
       </button>
 
-      <p style="font-size:0.75rem; color:var(--text-muted); margin-top:14px; line-height:1.4;">
-        Carlos / Iyasely: <strong>1234</strong> · Moisés González: <strong>2026</strong>
+      <p style="font-size:0.74rem; color:var(--text-muted); margin-top:14px; line-height:1.4;">
+        🔒 Acceso privado con PIN individual por usuario. Puedes personalizar tu clave en <strong>Config &amp; Nube</strong>.
       </p>
       <div style="margin-top:12px;">
         <a href="./" style="font-size:0.85rem; color:var(--ty-rose-gold); text-decoration:none; font-weight:600;">
@@ -1431,7 +1431,7 @@
             </div>
           </div>
 
-          <div class="form-grid-3">
+          <div class="form-grid-2">
             <div class="form-group">
               <label for="cfg-rate-bcv" class="form-label">Tasa del Día (Bs / USD):</label>
               <input type="number" step="0.01" id="cfg-rate-bcv" class="form-input" value="887.30">
@@ -1439,10 +1439,6 @@
             <div class="form-group">
               <label for="cfg-whatsapp" class="form-label">WhatsApp de Pedidos:</label>
               <input type="text" id="cfg-whatsapp" class="form-input" value="584146553430">
-            </div>
-            <div class="form-group">
-              <label for="cfg-admin-pin" class="form-label">PIN de Acceso al Panel:</label>
-              <input type="text" id="cfg-admin-pin" class="form-input" value="2026" maxlength="6">
             </div>
           </div>
 
@@ -1478,6 +1474,53 @@
           </div>
 
           <button class="btn-primary" id="btn-save-commercial-config" style="margin-top:14px;">💾 Guardar Parámetros</button>
+        </div>
+
+        <!-- SEGURIDAD: PINS INDIVIDUALES POR USUARIO (SINCRONIZADOS EN GOOGLE SHEETS) -->
+        <div class="settings-card" style="border: 2px solid var(--border-rose);">
+          <div class="card-icon-title">
+            <span class="card-icon">🔐</span>
+            <div>
+              <h4 class="card-heading">Seguridad: PINs Individuales por Usuario</h4>
+              <p class="card-subheading">Cada usuario tiene su propia clave independiente (Modo Edición y App Interna). Al cambiar un PIN, la clave anterior queda desactivada en todos los dispositivos.</p>
+            </div>
+          </div>
+
+          <div class="user-pins-grid">
+            <div class="user-pin-card">
+              <div class="user-pin-card-head">
+                <span>👑 Iyasely Beltran</span>
+                <span class="pin-status-badge initial" id="pin-status-iyasely">PIN inicial</span>
+              </div>
+              <input type="password" id="cfg-pin-iyasely" class="form-input" inputmode="numeric" maxlength="10" placeholder="Nuevo PIN (4-10 dígitos)" autocomplete="new-password">
+            </div>
+
+            <div class="user-pin-card">
+              <div class="user-pin-card-head">
+                <span>👑 Carlos Morillo</span>
+                <span class="pin-status-badge initial" id="pin-status-carlos">PIN inicial</span>
+              </div>
+              <input type="password" id="cfg-pin-carlos" class="form-input" inputmode="numeric" maxlength="10" placeholder="Nuevo PIN (4-10 dígitos)" autocomplete="new-password">
+            </div>
+
+            <div class="user-pin-card">
+              <div class="user-pin-card-head">
+                <span>👤 Moisés González</span>
+                <span class="pin-status-badge initial" id="pin-status-moises">PIN inicial</span>
+              </div>
+              <input type="password" id="cfg-pin-moises" class="form-input" inputmode="numeric" maxlength="10" placeholder="Nuevo PIN (4-10 dígitos)" autocomplete="new-password">
+            </div>
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:12px;">
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary); cursor:pointer;">
+              <input type="checkbox" id="cfg-toggle-show-pins"> 👁️ Mostrar PINs al escribir
+            </label>
+            <button type="button" class="btn-primary" id="btn-save-user-pins">🔐 Guardar PINs en la Nube</button>
+          </div>
+          <span class="form-hint" style="display:block; margin-top:8px;">
+            Deja vacío cualquier campo que no quieras cambiar. Los PINs se guardan cifrados (SHA-256) en Google Sheets.
+          </span>
         </div>
 
         <!-- REGLAS DEL CLUB MANICURISTA VIP (CONFIGURACIÓN PROPIETARIOS) -->
@@ -2204,12 +2247,14 @@
               <label for="prod-category" class="form-label">Categoría: *</label>
               <select id="prod-category" class="select-styled" required>
                 <option value="Esmaltes Semipermanentes">✨ Esmaltes Semipermanentes</option>
-                <option value="Preparadores">💧 Preparadores</option>
-                <option value="Uñas Postizas Decoradas">⭐ Uñas Postizas Decoradas</option>
-                <option value="Pinceles">🖌️ Pinceles</option>
-                <option value="Herramientas">🔧 Herramientas</option>
-                <option value="Tips Uñas Jelly y Softgel">📐 Tips Uñas Jelly y Softgel</option>
                 <option value="Geles">💎 Geles</option>
+                <option value="Herramientas">🔧 Herramientas</option>
+                <option value="Preparadores">💧 Preparadores</option>
+                <option value="Pinceles">🖌️ Pinceles</option>
+                <option value="Limas">📐 Limas</option>
+                <option value="Tips Uñas Jelly y Softgel">📐 Tips Uñas Jelly y Softgel</option>
+                <option value="Press ON">💅 Press ON</option>
+                <option value="Uñas Postizas Decoradas">⭐ Uñas Postizas Decoradas</option>
                 <option value="Decoraciones">✨ Decoraciones</option>
                 <option value="Kits">📦 Kits</option>
                 <option value="Otros">🛍️ Otros</option>
@@ -2230,18 +2275,45 @@
           </div>
 
           <div class="form-group">
-            <label for="prod-image-url" class="form-label">Foto / Imagen del Insumo (se guarda en Google Drive):</label>
+            <label for="prod-image-url" class="form-label">Foto Principal del Insumo (1080×1080 · Google Drive):</label>
             <div style="display:flex; gap:10px; align-items:center;">
               <input type="text" id="prod-image-url" class="form-input" placeholder="logo-yolo.png o URL de Google Drive" value="logo-yolo.png">
               <img id="prod-image-preview" src="logo-yolo.png?v=17" style="width:46px; height:46px; border-radius:8px; object-fit:cover; border:1px solid var(--border-rose); flex-shrink:0;" onerror="this.src='logo-yolo.png?v=17'">
             </div>
             <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
               <label class="btn-secondary" style="cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; padding:6px 14px;">
-                📁 Subir foto desde dispositivo (Google Drive)
+                📷 Subir y Encuadrar (1080×1080)
                 <input type="file" id="prod-file-upload-admin" accept="image/*" style="display:none;">
               </label>
               <span id="prod-upload-status" style="font-size:0.76rem; color:var(--text-muted);"></span>
             </div>
+          </div>
+
+          <!-- GALERÍA MULTI-FOTO ADICIONAL (INDEPENDIENTE DE TONOS) -->
+          <div class="pe-gallery-section">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <label class="form-label" style="margin-bottom:0; font-weight:700;">📸 Galería de Fotos Adicionales:</label>
+              <label class="btn-micro" style="background:var(--ty-primary); color:#fff; font-weight:700; padding:5px 12px; border-radius:var(--radius-pill); cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                + Añadir Foto
+                <input type="file" id="admin-gallery-upload-input" accept="image/*" style="display:none;">
+              </label>
+            </div>
+            <p style="font-size:0.74rem; color:var(--text-muted); margin-top:4px; margin-bottom:6px;">
+              Sube más fotos del mismo producto (sin necesidad de tener tonos). Toca ⭐ para volverla foto principal.
+            </p>
+            <div id="admin-gallery-container" class="pe-gallery-grid"></div>
+          </div>
+
+          <!-- GESTOR DE TONOS / COLORES PARA TODOS LOS RUBROS -->
+          <div class="form-group" style="margin-top:14px; border-top:1px dashed var(--border-light); padding-top:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap;">
+              <label class="form-label" style="margin-bottom:0; font-weight:700;">🎨 Tonos / Colores (con foto individual):</label>
+              <button type="button" class="btn-micro" id="btn-admin-add-tone" style="background:var(--ty-primary-dark); color:#fff; font-weight:700; padding:5px 12px; border-radius:var(--radius-pill); cursor:pointer;">+ Añadir Tono</button>
+            </div>
+            <p style="font-size:0.74rem; color:var(--text-muted); margin-bottom:8px;">
+              Funciona para <strong>cualquier categoría</strong> (Lámparas, Geles, Esmaltes, Kits, etc.). Se sincroniza automáticamente con <em>Filtrar por Tono</em> en la tienda pública.
+            </p>
+            <div id="admin-tones-container" style="display:flex; flex-direction:column; gap:10px;"></div>
           </div>
 
           <div class="form-grid-3">
@@ -2426,9 +2498,54 @@
     </div>
   </div>
 
+  <!-- MODAL: ENCUADRADOR & ZOOM DE FOTOS 1080×1080 (BACKOFFICE) -->
+  <div class="modal-overlay cropper-modal-overlay" id="modal-photo-cropper" style="display:none;">
+    <div class="modal-window cropper-modal-window">
+      <div class="modal-header">
+        <h3 class="modal-title">✂️ Encuadrar Foto (1080×1080)</h3>
+        <button type="button" class="close-modal-btn" id="btn-cropper-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cropper-hint-bar">
+          Arrastra con el dedo o mouse para centrar el producto · Ajusta el zoom para que no se corte.
+        </div>
+        <div class="cropper-stage-wrap" id="cropper-stage-wrap">
+          <canvas id="cropper-canvas" class="cropper-canvas" width="600" height="600"></canvas>
+          <div class="cropper-grid-overlay"></div>
+        </div>
+
+        <div class="cropper-zoom-row">
+          <button type="button" class="btn-micro" id="btn-cropper-zoom-out" style="padding:6px 10px; font-weight:800;">−</button>
+          <input type="range" id="cropper-zoom-slider" min="0.45" max="3" step="0.01" value="1">
+          <button type="button" class="btn-micro" id="btn-cropper-zoom-in" style="padding:6px 10px; font-weight:800;">+</button>
+          <span class="cropper-zoom-val" id="cropper-zoom-label">100%</span>
+        </div>
+
+        <div class="cropper-quick-btns">
+          <button type="button" class="btn-secondary" id="btn-cropper-fit" style="font-size:0.76rem; padding:6px 11px;">⬜ Encajar completo</button>
+          <button type="button" class="btn-secondary" id="btn-cropper-fill" style="font-size:0.76rem; padding:6px 11px;">🖼️ Llenar cuadro</button>
+          <button type="button" class="btn-secondary" id="btn-cropper-rotate" style="font-size:0.76rem; padding:6px 11px;">↻ Rotar 90°</button>
+        </div>
+
+        <div class="cropper-bg-row">
+          <span>Fondo:</span>
+          <button type="button" class="cropper-bg-dot active" data-crop-bg="#ffffff" style="background:#ffffff;" title="Blanco puro"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#fdf6f9" style="background:#fdf6f9;" title="Rosa pastel Yolo"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#fff9f0" style="background:#fff9f0;" title="Crema suave"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#18181b" style="background:#18181b;" title="Negro elegante"></button>
+        </div>
+
+        <div class="modal-footer-buttons" style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-secondary" id="btn-cropper-cancel">Cancelar</button>
+          <button type="button" class="btn-primary" id="btn-cropper-confirm">✅ Usar Foto 1080×1080</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261215_v22"></script>
+  <script src="admin.js?v=20261216_v23"></script>
 </body>
 </html>
