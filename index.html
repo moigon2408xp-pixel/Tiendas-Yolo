@@ -27,7 +27,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261215_v22">
+  <link rel="stylesheet" href="styles.css?v=20261216_v23">
 </head>
 
 <body class="theme-light">
@@ -1129,14 +1129,16 @@
               <label for="pe-input-cat" class="form-label">Categoría: *</label>
               <select id="pe-input-cat" class="select-styled" required>
                 <option value="Esmaltes Semipermanentes">Esmaltes Semipermanentes</option>
+                <option value="Geles">Geles</option>
+                <option value="Herramientas">Herramientas</option>
                 <option value="Preparadores">Preparadores</option>
-                <option value="Press ON">Press ON</option>
                 <option value="Pinceles">Pinceles</option>
                 <option value="Limas">Limas</option>
                 <option value="Tips Uñas Jelly y Softgel">Tips Uñas Jelly y Softgel</option>
-                <option value="Geles">Geles</option>
+                <option value="Press ON">Press ON</option>
+                <option value="Uñas Postizas Decoradas">Uñas Postizas Decoradas</option>
                 <option value="Decoraciones">Decoraciones</option>
-                <option value="Herramientas">Herramientas</option>
+                <option value="Kits">Kits</option>
                 <option value="Otros">Otros</option>
               </select>
             </div>
@@ -1175,35 +1177,53 @@
           </div>
 
           <div class="form-group">
-            <label for="pe-input-img" class="form-label">Foto del Insumo / Producto: *</label>
+            <label for="pe-input-img" class="form-label">Foto Principal (1080×1080 con encuadre): *</label>
             <div class="image-input-preview-group">
               <input type="text" id="pe-input-img" class="form-input" placeholder="logo-yolo.png o sube una imagen">
               <img id="pe-img-preview" src="logo-yolo.png" alt="Preview" class="pe-preview-thumb"
-                onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
+                onerror="this.onerror=null; this.src='logo-yolo.png'">
             </div>
-            <div style="margin-top:6px;">
+            <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               <label class="btn-secondary"
                 style="cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; padding:6px 14px;">
-                📁 Subir foto desde mi dispositivo
+                📷 Subir y Encuadrar (1080×1080)
                 <input type="file" id="pe-file-upload-input" accept="image/*" style="display:none;">
               </label>
+              <span id="pe-upload-status" style="font-size:0.75rem; color:var(--text-muted);"></span>
             </div>
           </div>
 
-          <!-- GESTOR DE TONOS / VARIANTES Y FOTO POR CADA TONO -->
+          <!-- GALERÍA DE FOTOS ADICIONALES (MULTI-FOTO INDEPENDIENTE DE TONOS) -->
+          <div class="pe-gallery-section">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <label class="form-label" style="margin-bottom:0; font-weight:700;">📸 Galería de Fotos Adicionales:</label>
+              <label class="btn-micro"
+                style="background:var(--ty-primary); color:#fff; font-weight:700; padding:5px 12px; border-radius:var(--radius-pill); cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                + Añadir Foto
+                <input type="file" id="pe-gallery-upload-input" accept="image/*" style="display:none;">
+              </label>
+            </div>
+            <p style="font-size:0.74rem; color:var(--text-muted); margin-top:4px; margin-bottom:6px;">
+              Sube más ángulos o detalles del producto (no requiere tonos). Toca ⭐ para usar una foto como principal.
+            </p>
+            <div id="pe-gallery-container" class="pe-gallery-grid">
+              <!-- Miniaturas dinámicas -->
+            </div>
+          </div>
+
+          <!-- GESTOR DE TONOS / VARIANTES Y FOTO POR CADA TONO (PARA TODOS LOS RUBROS) -->
           <div class="form-group" style="margin-top:14px; border-top:1px dashed var(--border-light); padding-top:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
               <label class="form-label" style="margin-bottom:0; font-weight:700;">🎨 Tonos / Colores (con foto
-                individual por tono):</label>
+                individual):</label>
               <button type="button" class="btn-micro" id="btn-add-tone-row"
-                style="background:var(--ty-primary-dark); color:#fff; font-weight:700; padding:4px 10px; border-radius:var(--radius-pill); cursor:pointer;">+
+                style="background:var(--ty-primary-dark); color:#fff; font-weight:700; padding:5px 12px; border-radius:var(--radius-pill); cursor:pointer;">+
                 Añadir Tono</button>
             </div>
             <p style="font-size:0.75rem; color:var(--text-muted); margin-bottom:8px;">
-              Define cada tono con su color y su foto correspondiente para que al tocar el color en la tienda cambie la
-              imagen automáticamente.
+              Aplica para <strong>cualquier rubro</strong> (Lámparas, Geles, Esmaltes, Kits, etc.). Al tocar el color en la tienda cambia la foto y aparece automáticamente en <em>Filtrar por Tono</em>.
             </p>
-            <div id="pe-tones-container" style="display:flex; flex-direction:column; gap:8px;">
+            <div id="pe-tones-container" style="display:flex; flex-direction:column; gap:10px;">
               <!-- Se generan dinámicamente -->
             </div>
           </div>
@@ -1443,10 +1463,153 @@
     </div>
   </div>
 
+  <!-- =================================================================== -->
+  <!-- MODAL: VISOR AMPLIADO & DETALLE DEL PRODUCTO (LIGHTBOX + GALERÍA)   -->
+  <!-- =================================================================== -->
+  <div class="modal-overlay" id="modal-product-lightbox" style="display:none; z-index:100000;">
+    <div class="modal-window plb-modal-window">
+      <div class="modal-header">
+        <h3 class="modal-title" id="plb-header-title">🔍 Detalle del Producto</h3>
+        <button type="button" class="close-modal-btn" id="btn-close-product-lightbox" data-close-modal="modal-product-lightbox">✕</button>
+      </div>
+      <div class="plb-body">
+        <div class="plb-media-col">
+          <div class="plb-stage" id="plb-stage">
+            <span class="plb-counter-pill" id="plb-counter" style="display:none;">1 / 1</span>
+            <button type="button" class="plb-nav-btn plb-nav-prev" id="plb-prev-btn" style="display:none;" aria-label="Foto anterior">‹</button>
+            <img id="plb-main-img" class="plb-main-img" src="logo-yolo.png" alt="Producto Tiendas Yolo" referrerpolicy="no-referrer">
+            <button type="button" class="plb-nav-btn plb-nav-next" id="plb-next-btn" style="display:none;" aria-label="Foto siguiente">›</button>
+            <span class="plb-photo-caption" id="plb-photo-caption" style="display:none;"></span>
+            <button type="button" class="plb-zoom-btn" id="plb-zoom-btn">🔍 Zoom</button>
+          </div>
+          <div class="plb-thumbs-strip" id="plb-thumbs-strip" style="display:none;"></div>
+        </div>
+
+        <div class="plb-info-col">
+          <div class="plb-cat-row">
+            <span class="product-category" id="plb-category">Insumo</span>
+            <span class="plb-sku-badge" id="plb-sku"></span>
+          </div>
+          <h4 class="plb-title" id="plb-title">Nombre del Producto</h4>
+          <p class="plb-desc" id="plb-desc"></p>
+
+          <div id="plb-swatches-wrap" style="display:none;">
+            <div class="product-swatches-row" style="margin-top:0;">
+              <span class="swatch-label">Tono / Color: <strong id="plb-selected-tone"></strong></span>
+              <div class="swatches-dots" id="plb-swatches-dots"></div>
+            </div>
+          </div>
+
+          <div class="plb-price-card">
+            <div class="plb-price-usd-row">
+              <span class="plb-price-usd" id="plb-price-usd">$0.00</span>
+              <span class="price-bcv-tag">BCV</span>
+            </div>
+            <div class="plb-price-bs" id="plb-price-bs">Bs. 0,00</div>
+          </div>
+
+          <div class="plb-actions-row">
+            <div class="card-qty-stepper">
+              <button type="button" class="btn-stepper" id="plb-qty-minus">-</button>
+              <span class="stepper-val" id="plb-qty-val">1</span>
+              <button type="button" class="btn-stepper" id="plb-qty-plus">+</button>
+            </div>
+            <button type="button" class="btn-add-cart-primary" id="plb-add-cart-btn">
+              <span>🛒 Agregar al Carrito</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL: ENCUADRADOR & ZOOM DE FOTOS 1080×1080                        -->
+  <!-- =================================================================== -->
+  <div class="modal-overlay cropper-modal-overlay" id="modal-photo-cropper" style="display:none;">
+    <div class="modal-window cropper-modal-window">
+      <div class="modal-header">
+        <h3 class="modal-title">✂️ Encuadrar Foto (1080×1080)</h3>
+        <button type="button" class="close-modal-btn" id="btn-cropper-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cropper-hint-bar">
+          Arrastra con el dedo o mouse para centrar el producto · Ajusta el zoom para que no se corte.
+        </div>
+        <div class="cropper-stage-wrap" id="cropper-stage-wrap">
+          <canvas id="cropper-canvas" class="cropper-canvas" width="600" height="600"></canvas>
+          <div class="cropper-grid-overlay"></div>
+        </div>
+
+        <div class="cropper-zoom-row">
+          <button type="button" class="btn-micro" id="btn-cropper-zoom-out" style="padding:6px 10px; font-weight:800;">−</button>
+          <input type="range" id="cropper-zoom-slider" min="0.45" max="3" step="0.01" value="1">
+          <button type="button" class="btn-micro" id="btn-cropper-zoom-in" style="padding:6px 10px; font-weight:800;">+</button>
+          <span class="cropper-zoom-val" id="cropper-zoom-label">100%</span>
+        </div>
+
+        <div class="cropper-quick-btns">
+          <button type="button" class="btn-secondary" id="btn-cropper-fit" style="font-size:0.76rem; padding:6px 11px;">⬜ Encajar completo</button>
+          <button type="button" class="btn-secondary" id="btn-cropper-fill" style="font-size:0.76rem; padding:6px 11px;">🖼️ Llenar cuadro</button>
+          <button type="button" class="btn-secondary" id="btn-cropper-rotate" style="font-size:0.76rem; padding:6px 11px;">↻ Rotar 90°</button>
+        </div>
+
+        <div class="cropper-bg-row">
+          <span>Fondo:</span>
+          <button type="button" class="cropper-bg-dot active" data-crop-bg="#ffffff" style="background:#ffffff;" title="Blanco puro"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#fdf6f9" style="background:#fdf6f9;" title="Rosa pastel Yolo"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#fff9f0" style="background:#fff9f0;" title="Crema suave"></button>
+          <button type="button" class="cropper-bg-dot" data-crop-bg="#18181b" style="background:#18181b;" title="Negro elegante"></button>
+        </div>
+
+        <div class="modal-footer-buttons" style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-secondary" id="btn-cropper-cancel">Cancelar</button>
+          <button type="button" class="btn-primary" id="btn-cropper-confirm">✅ Usar Foto 1080×1080</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL: ACCESO SEGURO POR USUARIO Y PIN INDIVIDUAL (MODO EDICIÓN)    -->
+  <!-- =================================================================== -->
+  <div class="modal-overlay" id="modal-web-pin-auth" style="display:none; z-index:110000;">
+    <div class="modal-window" style="max-width:400px; width:92%;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="web-pin-modal-title">🔐 Acceso Seguro</h3>
+        <button type="button" class="close-modal-btn" id="btn-close-web-pin">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-web-pin-auth">
+          <p id="web-pin-modal-sub" style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
+            Selecciona tu usuario e ingresa tu PIN personal:
+          </p>
+          <div class="form-group">
+            <label for="web-pin-user" class="form-label">👤 Usuario:</label>
+            <select id="web-pin-user" class="select-styled" style="width:100%;">
+              <option value="iyasely">👑 Iyasely Beltran (Dueña)</option>
+              <option value="carlos">👑 Carlos Morillo (Dueño)</option>
+              <option value="moises">👤 Moisés González (Soporte / Dev)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="web-pin-input" class="form-label">🔑 PIN Personal:</label>
+            <input type="password" id="web-pin-input" class="form-input" inputmode="numeric" maxlength="10" placeholder="••••" autocomplete="off" required style="text-align:center; font-size:1.25rem; letter-spacing:0.25em; font-weight:800;">
+          </div>
+          <p id="web-pin-error" style="display:none; color:#dc2626; font-size:0.8rem; font-weight:700; margin-bottom:10px; text-align:center;"></p>
+          <div class="modal-footer-buttons" style="display:flex; gap:10px; justify-content:flex-end;">
+            <button type="button" class="btn-secondary" id="btn-cancel-web-pin">Cancelar</button>
+            <button type="submit" class="btn-primary" id="btn-submit-web-pin">🔓 Validar PIN</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261215_v22"></script>
+  <script src="app.js?v=20261216_v23"></script>
 </body>
 
 </html>
