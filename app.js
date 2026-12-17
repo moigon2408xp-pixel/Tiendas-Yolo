@@ -1047,6 +1047,57 @@
     return list;
   }
 
+  function sanitizeCategoryNameWeb(raw) {
+    return String(raw || '')
+      .replace(/[<>"'`\\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+  }
+
+  function normalizeCategoryKeyWeb(name) {
+    return String(name || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function addCustomCategoryFromWebEditor(rawName) {
+    const clean = sanitizeCategoryNameWeb(rawName);
+    if (clean.length < 2) {
+      showToast('Escribe un nombre de rubro válido (mínimo 2 letras).', 'error');
+      return null;
+    }
+    const existingAll = getAllAvailableCategories();
+    const normNew = normalizeCategoryKeyWeb(clean);
+    if (existingAll.some(c => normalizeCategoryKeyWeb(c) === normNew)) {
+      showToast(`El rubro "${clean}" ya existe en tu catálogo.`, 'info');
+      return existingAll.find(c => normalizeCategoryKeyWeb(c) === normNew) || clean;
+    }
+    const currentCustom = Array.isArray(state.config.customCategories) ? state.config.customCategories.slice() : [];
+    if (currentCustom.length >= 30) {
+      showToast('Se alcanzó el límite seguro de 30 rubros personalizados.', 'error');
+      return null;
+    }
+    currentCustom.push(clean);
+    state.config.customCategories = currentCustom;
+    saveData();
+    populateEditorCategorySelect(clean);
+    const res = await callCloudApi('update_config', {
+      key: 'CUSTOM_CATEGORIES_JSON',
+      value: JSON.stringify(currentCustom)
+    }, 'POST');
+    showToast(
+      (res && res.success)
+        ? `☁️ Rubro "${clean}" guardado en la nube y listo para usar.`
+        : `🏷️ Rubro "${clean}" agregado localmente.`,
+      'success'
+    );
+    return clean;
+  }
+
   function populateEditorCategorySelect(selectedVal = '') {
     const sel = document.getElementById('pe-input-cat');
     if (!sel) return;
@@ -4467,6 +4518,22 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         const id = document.getElementById('pe-input-id').value;
         if (!id) {
           document.getElementById('pe-input-sku').value = generateUniqueProductSKU(e.target.value);
+        }
+      });
+    }
+
+    const btnPeAddCat = document.getElementById('btn-pe-add-category');
+    if (btnPeAddCat) {
+      btnPeAddCat.addEventListener('click', async () => {
+        const typed = prompt('🏷️ Nombre del nuevo rubro / categoría (ej: Maquillaje, Skincare):');
+        if (!typed) return;
+        const added = await addCustomCategoryFromWebEditor(typed);
+        if (added && peCatSelect) {
+          peCatSelect.value = added;
+          const id = document.getElementById('pe-input-id') ? document.getElementById('pe-input-id').value : '';
+          if (!id) {
+            document.getElementById('pe-input-sku').value = generateUniqueProductSKU(added);
+          }
         }
       });
     }
