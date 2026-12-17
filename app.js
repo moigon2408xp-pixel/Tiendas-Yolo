@@ -3972,12 +3972,16 @@
     const wantsEditMode = urlParams.get('mode') === 'edit';
 
     let hasValidHandoff = false;
+    let handoffAdminUrl = '';
     try {
       const rawHandoff = localStorage.getItem('TY_ADMIN_EDIT_HANDOFF');
       if (rawHandoff) {
         const parsed = JSON.parse(rawHandoff);
         if (parsed && parsed.active && Number(parsed.exp || 0) > Date.now()) {
           hasValidHandoff = true;
+          if (parsed.adminUrl && typeof parsed.adminUrl === 'string') {
+            handoffAdminUrl = parsed.adminUrl;
+          }
         } else {
           localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
         }
@@ -3989,6 +3993,10 @@
     function unlockAdminFeatures() {
       document.body.classList.add('admin-authorized');
       if (editorBar) editorBar.style.display = 'flex';
+      const goAdminBtn = document.getElementById('btn-editor-go-admin');
+      if (goAdminBtn && handoffAdminUrl) {
+        goAdminBtn.href = handoffAdminUrl;
+      }
     }
 
     if (hasSessionAuth) {
