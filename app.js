@@ -3968,9 +3968,23 @@
   // ============================================================================
   function initAdminSecurityAndShortcuts() {
     const editorBar = document.getElementById('editor-control-bar');
-    const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true';
     const urlParams = new URLSearchParams(window.location.search);
     const wantsEditMode = urlParams.get('mode') === 'edit';
+
+    let hasValidHandoff = false;
+    try {
+      const rawHandoff = localStorage.getItem('TY_ADMIN_EDIT_HANDOFF');
+      if (rawHandoff) {
+        const parsed = JSON.parse(rawHandoff);
+        if (parsed && parsed.active && Number(parsed.exp || 0) > Date.now()) {
+          hasValidHandoff = true;
+        } else {
+          localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
+        }
+      }
+    } catch (e) {}
+
+    const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true' || (wantsEditMode && hasValidHandoff);
 
     function unlockAdminFeatures() {
       document.body.classList.add('admin-authorized');
@@ -3978,6 +3992,9 @@
     }
 
     if (hasSessionAuth) {
+      if (hasValidHandoff) {
+        sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
+      }
       unlockAdminFeatures();
       if (wantsEditMode) {
         // Limpiar ?mode=edit de la barra de dirección para mantener URL limpia
@@ -4487,6 +4504,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         if (state.isEditMode) toggleLiveEditMode();
         document.getElementById('editor-control-bar').style.display = 'none';
         document.body.classList.remove('admin-authorized');
+        try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
       });
     }
 
