@@ -880,7 +880,7 @@
       }
 
       // Asegurar fotos por defecto de Spider Gel solo si aún no tiene foto personalizada en la nube
-      const spiderProd = state.products.find(p => p.id === 'TY-PROD-018' || (p.nombre && p.nombre.toLowerCase().includes('spider gel')));
+      const spiderProd = state.products.find(p => p.nombre && p.nombre.toLowerCase().includes('spider gel'));
       if (spiderProd && (!spiderProd.imagenURL || spiderProd.imagenURL === 'logo-yolo.png')) {
         spiderProd.imagenURL = "spider-gel-negro.jpg";
         if (!spiderProd.colores || spiderProd.colores.length === 0) {
@@ -1036,13 +1036,36 @@
 
     while ((currentProducts || []).some(p =>
       (p.sku && p.sku.toUpperCase() === generatedSKU) ||
-      (p.id && p.id.toUpperCase() === generatedSKU)
+      (p.id && p.id.toUpperCase() === generatedSKU) ||
+      (p.id && p.id.toUpperCase() === ('TY-' + generatedSKU))
     )) {
       nextNum++;
       generatedSKU = `${prefix}-${String(nextNum).padStart(3, '0')}`;
     }
 
     return generatedSKU;
+  }
+
+  function generateUniqueProductId(currentProducts = state.products) {
+    const existingIds = new Set();
+    let maxNum = 0;
+    (currentProducts || []).forEach(p => {
+      const pid = String((p && p.id) || '').trim();
+      if (!pid) return;
+      existingIds.add(pid.toUpperCase());
+      const m = pid.match(/^TY-PROD-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxNum) maxNum = n;
+      }
+    });
+    let nextNum = maxNum + 1;
+    let candidate = `TY-PROD-${String(nextNum).padStart(3, '0')}`;
+    while (existingIds.has(candidate.toUpperCase())) {
+      nextNum++;
+      candidate = `TY-PROD-${String(nextNum).padStart(3, '0')}`;
+    }
+    return candidate;
   }
 
   function updateClientStatusBadge() {
@@ -2942,8 +2965,12 @@
       const prevSpent = idx >= 0 ? (clients[idx].totalCompradoUSD || 0) : 0;
       const addSpent = profile.orderTotalUSD ? Number(profile.orderTotalUSD) : 0;
 
+      const maxCli = clients.reduce((mx, c) => {
+        const m = String((c && c.id) || '').match(/^CLI-(\d+)$/i);
+        return m ? Math.max(mx, parseInt(m[1], 10) || 0) : mx;
+      }, 0);
       const clientRecord = {
-        id: idx >= 0 ? clients[idx].id : `CLI-${("000" + (clients.length + 1)).slice(-3)}`,
+        id: idx >= 0 ? clients[idx].id : `CLI-${String(maxCli + 1).padStart(3, '0')}`,
         nombre: profile.name || (idx >= 0 ? clients[idx].nombre : 'Clienta Manicurista'),
         telefono: profile.phone,
         salonNegocio: profile.salon || (idx >= 0 ? clients[idx].salonNegocio : 'Particular'),
@@ -3663,13 +3690,15 @@
       .filter((u, idx, arr) => u && u !== img && arr.indexOf(u) === idx);
 
     let targetProd = null;
+    const isCreatingNew = !id;
+    let finalSku = sku;
     if (id) {
       // Editar existente
       const prod = state.products.find(p => p.id === id);
       if (prod) {
         prod.nombre = name;
         prod.categoria = cat;
-        prod.sku = sku;
+        prod.sku = finalSku;
         prod.precioUSD = price;
         prod.costoUSD = cost;
         prod.stockActual = stock;
@@ -3688,11 +3717,14 @@
         targetProd = prod;
       }
     } else {
-      // Crear nuevo con código único e irrepetible
-      const newId = `TY-${sku}`;
+      // Crear nuevo con ID y SKU garantizados irrepetibles (inmune a eliminaciones previas)
+      if ((state.products || []).some(p => String(p.sku || '').toUpperCase() === finalSku.toUpperCase())) {
+        finalSku = generateUniqueProductSKU(cat, state.products);
+      }
+      const newId = generateUniqueProductId(state.products);
       const newProd = {
         id: newId,
-        sku: sku,
+        sku: finalSku,
         nombre: name,
         categoria: cat,
         descripcion: desc,
@@ -3725,7 +3757,8 @@
 
     if (targetProd) {
       syncGalleriesFallbackToCloud();
-      const res = await callCloudApi('save_product', targetProd, 'POST');
+      const cloudPayload = Object.assign({}, targetProd, { isNew: isCreatingNew });
+      const res = await callCloudApi('save_product', cloudPayload, 'POST');
       if (res && res.success && res.data && res.data.product) {
         const idx = state.products.findIndex(p => p.id === targetProd.id);
         if (idx >= 0) {
@@ -3743,7 +3776,7 @@
         const pubBcv = getPublicBcvPrice(res.data.product.precioUSD);
         showToast(`☁️ ¡"${name}" guardado en la nube! Público: $${pubBcv.toFixed(2)} BCV`, "success");
       } else {
-        showToast(`💾 Guardado local (${sku}). Verifica conexión con Google Sheets.`, "info");
+        showToast(`💾 Guardado local (${finalSku}). Verifica conexión con Google Sheets.`, "info");
       }
     }
   }
