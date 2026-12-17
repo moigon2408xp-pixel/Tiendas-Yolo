@@ -345,12 +345,40 @@
 
     // Doble verificación para garantizar que sea 100% irrepetible
     const existingSkus = new Set((currentProducts || []).map(p => (p.sku || '').toUpperCase()));
-    while (existingSkus.has(candidateSKU.toUpperCase())) {
+    const existingIds = new Set((currentProducts || []).map(p => (p.id || '').toUpperCase()));
+    while (existingSkus.has(candidateSKU.toUpperCase()) || existingIds.has(('TY-' + candidateSKU).toUpperCase())) {
       nextNum++;
       candidateSKU = `${prefix}-${String(nextNum).padStart(3, '0')}`;
     }
 
     return candidateSKU;
+  }
+
+  // Generador de IDs únicos basado en el máximo numérico existente (nunca length + 1, inmune a eliminaciones)
+  function generateUniqueRecordId(prefix, records = [], padLen = 3) {
+    const cleanPrefix = String(prefix || 'TY-PROD').replace(/-+$/, '');
+    const regex = new RegExp(`^${cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d+)$`, 'i');
+    const existingIds = new Set();
+    let maxNum = 0;
+
+    (records || []).forEach(r => {
+      const rid = String((r && r.id) || '').trim();
+      if (!rid) return;
+      existingIds.add(rid.toUpperCase());
+      const m = rid.match(regex);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxNum) maxNum = n;
+      }
+    });
+
+    let nextNum = maxNum + 1;
+    let candidate = `${cleanPrefix}-${String(nextNum).padStart(padLen, '0')}`;
+    while (existingIds.has(candidate.toUpperCase())) {
+      nextNum++;
+      candidate = `${cleanPrefix}-${String(nextNum).padStart(padLen, '0')}`;
+    }
+    return candidate;
   }
 
 
@@ -2841,7 +2869,7 @@
       savedClientObj = existingClient;
     } else if (clientPhone || clientSalon) {
       savedClientObj = {
-        id: `CLI-${String((state.clients || []).length + 1).padStart(3, '0')}`,
+        id: generateUniqueRecordId('CLI', state.clients, 3),
         nombre: clientName,
         telefono: clientPhone,
         salonNegocio: clientSalon || 'Clienta Directa',
@@ -2900,7 +2928,7 @@
 
     // 4. Registrar Ingreso en Libro Diario / Caja (Finanzas)
     const itemsShort = normalizedItems.map(i => `${i.qty}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ');
-    const finId = `TY-FIN-${String((state.finances || []).length + 1).padStart(4, '0')}`;
+    const finId = generateUniqueRecordId('TY-FIN', state.finances, 4);
     const finEntry = {
       id: finId,
       fecha: saleDate,
@@ -3379,6 +3407,7 @@
       .filter((u, idx, arr) => u && u !== imgUrl && arr.indexOf(u) === idx);
 
     let savedObj = null;
+    const isCreatingNew = !id;
 
     if (id) {
       const existing = state.products.find(p => p.id === id);
@@ -3400,7 +3429,11 @@
         savedObj = existing;
       }
     } else {
-      const newId = `TY-PROD-${("000" + (state.products.length + 1)).slice(-3)}`;
+      const newId = generateUniqueRecordId('TY-PROD', state.products, 3);
+      // Revalidar SKU único por si la lista cambió tras abrir el modal
+      if ((state.products || []).some(p => String(p.sku || '').toUpperCase() === sku.toUpperCase())) {
+        sku = generateUniqueProductSKU(category, state.products);
+      }
       savedObj = {
         id: newId,
         sku: sku,
@@ -3436,8 +3469,14 @@
     let cloudOk = false;
     if (state.config.sheetsApiUrl && savedObj) {
       syncGalleriesFallbackAdmin();
-      const res = await syncWithSheets('save_product', savedObj, true);
+      const cloudPayload = Object.assign({}, savedObj, { isNew: isCreatingNew });
+      const res = await syncWithSheets('save_product', cloudPayload, true);
       cloudOk = !!(res && res.success);
+      if (cloudOk && res.data && res.data.product && res.data.product.id) {
+        savedObj.id = res.data.product.id;
+        saveState();
+        renderInventoryTable();
+      }
     }
 
     if (submitBtn) {
@@ -3489,7 +3528,7 @@
 
     if (qName && qPhone) {
       assignedClient = {
-        id: `CLI-${("000" + (state.clients.length + 1)).slice(-3)}`,
+        id: generateUniqueRecordId('CLI', state.clients, 3),
         nombre: qName,
         telefono: qPhone,
         salonNegocio: qSalon || 'Estudio de Uñas',
@@ -3515,7 +3554,7 @@
       }
     }
 
-    const newFinId = `TY-FIN-${("0000" + (state.finances.length + 1)).slice(-4)}`;
+    const newFinId = generateUniqueRecordId('TY-FIN', state.finances, 4);
     const newEntry = {
       id: newFinId,
       fecha: date,
@@ -3567,7 +3606,7 @@
     }
 
     const newClient = {
-      id: `CLI-${("000" + (state.clients.length + 1)).slice(-3)}`,
+      id: generateUniqueRecordId('CLI', state.clients, 3),
       nombre: name,
       telefono: phone,
       salonNegocio: salon,
@@ -4727,7 +4766,7 @@
         const marginPct = finalTotalUSD > 0 ? ((netProfitUSD / finalTotalUSD) * 100).toFixed(1) : 0;
 
         const quoteObj = {
-          id: 'COT-' + (state.quotes.length + 1).toString().padStart(4, '0'),
+          id: generateUniqueRecordId('COT', state.quotes, 4),
           fecha: new Date().toLocaleDateString('es-VE'),
           cliente: clientName,
           telefono: clientPhone,
