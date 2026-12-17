@@ -27,7 +27,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261216_v24">
+  <link rel="stylesheet" href="styles.css?v=20261217_v25">
 </head>
 
 <body class="theme-light">
@@ -423,22 +423,9 @@
         </div>
         <span class="footer-rif-badge">📍 Maracaibo, Zulia — RIF: J-503390468</span>
       </div>
-
-      <!-- BOTÓN OCULTO PARA CLIENTES: Solo visible tras activar atajo secreto -->
-      <div class="footer-admin-link" id="footer-admin-box" style="display:none;">
-        <span class="footer-col-title">Acceso de Administración</span>
-        <button type="button" class="btn-footer-admin" onclick="window.YoloApp.triggerLiveEditor()">
-          ✏️ Activar Modo Edición en Vivo (Fotos y Textos)
-        </button>
-        <button type="button" class="btn-footer-admin" onclick="window.YoloApp.triggerAdminApp()">
-          💼 Ir al Backoffice & Finanzas (admin.html)
-        </button>
-        <span class="admin-hint">Atajos de teclado: Ctrl+Shift+E (Edición) • Ctrl+Shift+A (Finanzas)</span>
-      </div>
     </div>
     <div class="footer-bottom">
-      <p id="footer-copyright-trigger" style="cursor:pointer;" title="Doble toque para acceder a la App Interna">© 2026
-        Tiendas Yolo®. Todos los derechos reservados.</p>
+      <p>© 2026 Tiendas Yolo®. Todos los derechos reservados.</p>
     </div>
   </footer>
 
@@ -1132,6 +1119,7 @@
                 <option value="Geles">Geles</option>
                 <option value="Herramientas">Herramientas</option>
                 <option value="Preparadores">Preparadores</option>
+                <option value="Cejas y Pestañas">Cejas y Pestañas</option>
                 <option value="Pinceles">Pinceles</option>
                 <option value="Limas">Limas</option>
                 <option value="Tips Uñas Jelly y Softgel">Tips Uñas Jelly y Softgel</option>
@@ -1488,7 +1476,10 @@
         <div class="plb-info-col">
           <div class="plb-cat-row">
             <span class="product-category" id="plb-category">Insumo</span>
-            <span class="plb-sku-badge" id="plb-sku"></span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span class="plb-sku-badge" id="plb-sku"></span>
+              <button type="button" class="plb-share-btn" id="plb-share-btn" title="Compartir este producto">📤 Compartir</button>
+            </div>
           </div>
           <h4 class="plb-title" id="plb-title">Nombre del Producto</h4>
           <p class="plb-desc" id="plb-desc"></p>
@@ -1570,46 +1561,10 @@
     </div>
   </div>
 
-  <!-- =================================================================== -->
-  <!-- MODAL: ACCESO SEGURO POR USUARIO Y PIN INDIVIDUAL (MODO EDICIÓN)    -->
-  <!-- =================================================================== -->
-  <div class="modal-overlay" id="modal-web-pin-auth" style="display:none; z-index:110000;">
-    <div class="modal-window" style="max-width:400px; width:92%;">
-      <div class="modal-header">
-        <h3 class="modal-title" id="web-pin-modal-title">🔐 Acceso Seguro</h3>
-        <button type="button" class="close-modal-btn" id="btn-close-web-pin">✕</button>
-      </div>
-      <div class="modal-body">
-        <form id="form-web-pin-auth">
-          <p id="web-pin-modal-sub" style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
-            Selecciona tu usuario e ingresa tu PIN personal:
-          </p>
-          <div class="form-group">
-            <label for="web-pin-user" class="form-label">👤 Usuario:</label>
-            <select id="web-pin-user" class="select-styled" style="width:100%;">
-              <option value="iyasely">👑 Iyasely Beltran (Dueña)</option>
-              <option value="carlos">👑 Carlos Morillo (Dueño)</option>
-              <option value="moises">👤 Moisés González (Soporte / Dev)</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="web-pin-input" class="form-label">🔑 PIN Personal:</label>
-            <input type="password" id="web-pin-input" class="form-input" inputmode="numeric" maxlength="10" placeholder="••••" autocomplete="off" required style="text-align:center; font-size:1.25rem; letter-spacing:0.25em; font-weight:800;">
-          </div>
-          <p id="web-pin-error" style="display:none; color:#dc2626; font-size:0.8rem; font-weight:700; margin-bottom:10px; text-align:center;"></p>
-          <div class="modal-footer-buttons" style="display:flex; gap:10px; justify-content:flex-end;">
-            <button type="button" class="btn-secondary" id="btn-cancel-web-pin">Cancelar</button>
-            <button type="submit" class="btn-primary" id="btn-submit-web-pin">🔓 Validar PIN</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261216_v24"></script>
+  <script src="app.js?v=20261217_v25"></script>
 </body>
 
 </html>
