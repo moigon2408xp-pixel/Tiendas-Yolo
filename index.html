@@ -27,7 +27,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261217_v25">
+  <link rel="stylesheet" href="styles.css?v=20261217_v25b">
 </head>
 
 <body class="theme-light">
@@ -1113,7 +1113,13 @@
 
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="pe-input-cat" class="form-label">Categoría: *</label>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px; flex-wrap:wrap;">
+                <label for="pe-input-cat" class="form-label" style="margin-bottom:0;">Categoría / Rubro: *</label>
+                <button type="button" id="btn-pe-add-category"
+                  style="background:var(--ty-pastel-light); color:var(--ty-primary-dark); border:1px solid var(--border-rose); border-radius:var(--radius-pill); padding:2px 9px; font-size:0.72rem; font-weight:800; cursor:pointer; line-height:1.3;">
+                  + Nuevo rubro
+                </button>
+              </div>
               <select id="pe-input-cat" class="select-styled" required>
                 <option value="Esmaltes Semipermanentes">Esmaltes Semipermanentes</option>
                 <option value="Geles">Geles</option>
@@ -1564,7 +1570,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261217_v25"></script>
+  <script src="app.js?v=20261217_v25b"></script>
 </body>
 
 </html>
