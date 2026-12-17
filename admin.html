@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261216_v24">
+  <link rel="stylesheet" href="styles.css?v=20261217_v25">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -585,9 +585,19 @@
     <div class="admin-controls-group">
 
       <!-- Botón Volver a la Tienda Web Pública -->
-      <a href="index.html" class="admin-pill-btn" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:linear-gradient(135deg, #e7c2d3, #d585ac); color:#471431; padding:6px 14px; border-radius:var(--radius-pill); font-weight:700; font-size:0.82rem; box-shadow:0 2px 8px rgba(0,0,0,0.15);" title="Ver Tienda Web Pública">
-        🛍️ Ver Tienda Web
+      <a href="index.html" class="admin-pill-btn" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:linear-gradient(135deg, #e7c2d3, #d585ac); color:#471431; padding:6px 12px; border-radius:var(--radius-pill); font-weight:700; font-size:0.8rem; box-shadow:0 2px 8px rgba(0,0,0,0.15);" title="Ver Tienda Web Pública">
+        🛍️ Tienda
       </a>
+
+      <!-- Botón Modo Edición Web (Solo accesible estando autenticado aquí) -->
+      <a href="index.html?mode=edit" class="admin-pill-btn" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.4); padding:6px 12px; border-radius:var(--radius-pill); font-weight:700; font-size:0.8rem;" title="Abrir Tienda en Modo Edición en Vivo">
+        ✏️ Editar Web
+      </a>
+
+      <!-- Botón Compartir Enlace Público de la Tienda -->
+      <button type="button" class="admin-pill-btn" id="btn-share-store-top" style="border:1px solid rgba(255,255,255,0.45); cursor:pointer; display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.92); color:#471431; padding:6px 12px; border-radius:var(--radius-pill); font-weight:800; font-size:0.8rem; box-shadow:0 2px 8px rgba(0,0,0,0.12);" title="Compartir enlace público de la tienda con clientas">
+        📤 Compartir
+      </button>
 
       <!-- Tasa Oficial BCV en vivo (Click para actualizar) -->
       <div class="bcv-admin-pill" id="topbar-bcv-pill" title="Tasa oficial BCV actualizada en tiempo real (Clic para refrescar)">
@@ -1155,6 +1165,7 @@
         </div>
         <div class="action-buttons">
           <button class="btn-primary" id="btn-new-product">+ Nuevo Insumo</button>
+          <button class="btn-secondary" id="btn-manage-categories">🏷️ Rubros / Categorías</button>
           <button class="btn-secondary" id="btn-export-inventory-csv">📥 Exportar Stock (CSV)</button>
         </div>
       </div>
@@ -1521,6 +1532,21 @@
           <span class="form-hint" style="display:block; margin-top:8px;">
             Deja vacío cualquier campo que no quieras cambiar. Los PINs se guardan cifrados (SHA-256) en Google Sheets.
           </span>
+        </div>
+
+        <!-- RUBROS / CATEGORÍAS PERSONALIZABLES DEL CATÁLOGO -->
+        <div class="settings-card">
+          <div class="card-icon-title">
+            <span class="card-icon">🏷️</span>
+            <div>
+              <h4 class="card-heading">Rubros / Categorías del Catálogo</h4>
+              <p class="card-subheading">Agrega nuevos rubros (como Cejas y Pestañas, Maquillaje, Skincare, etc.) de forma segura y sincronizada en la nube, sin afectar el funcionamiento de la app.</p>
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn-primary" id="btn-open-categories-from-cfg">🏷️ Gestionar Rubros del Catálogo</button>
+            <button type="button" class="btn-secondary" id="btn-share-store-from-cfg">📤 Compartir Enlace Público</button>
+          </div>
         </div>
 
         <!-- REGLAS DEL CLUB MANICURISTA VIP (CONFIGURACIÓN PROPIETARIOS) -->
@@ -2244,20 +2270,24 @@
 
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="prod-category" class="form-label">Categoría: *</label>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <label for="prod-category" class="form-label" style="margin-bottom:0;">Categoría / Rubro: *</label>
+                <button type="button" id="btn-inline-add-category" class="ds-link-btn" style="font-size:0.74rem; padding:0;">+ Nuevo rubro</button>
+              </div>
               <select id="prod-category" class="select-styled" required>
-                <option value="Esmaltes Semipermanentes">✨ Esmaltes Semipermanentes</option>
-                <option value="Geles">💎 Geles</option>
-                <option value="Herramientas">🔧 Herramientas</option>
-                <option value="Preparadores">💧 Preparadores</option>
-                <option value="Pinceles">🖌️ Pinceles</option>
-                <option value="Limas">📐 Limas</option>
-                <option value="Tips Uñas Jelly y Softgel">📐 Tips Uñas Jelly y Softgel</option>
-                <option value="Press ON">💅 Press ON</option>
-                <option value="Uñas Postizas Decoradas">⭐ Uñas Postizas Decoradas</option>
-                <option value="Decoraciones">✨ Decoraciones</option>
-                <option value="Kits">📦 Kits</option>
-                <option value="Otros">🛍️ Otros</option>
+                <option value="Esmaltes Semipermanentes">Esmaltes Semipermanentes</option>
+                <option value="Geles">Geles</option>
+                <option value="Herramientas">Herramientas</option>
+                <option value="Preparadores">Preparadores</option>
+                <option value="Cejas y Pestañas">Cejas y Pestañas</option>
+                <option value="Pinceles">Pinceles</option>
+                <option value="Limas">Limas</option>
+                <option value="Tips Uñas Jelly y Softgel">Tips Uñas Jelly y Softgel</option>
+                <option value="Press ON">Press ON</option>
+                <option value="Uñas Postizas Decoradas">Uñas Postizas Decoradas</option>
+                <option value="Decoraciones">Decoraciones</option>
+                <option value="Kits">Kits</option>
+                <option value="Otros">Otros</option>
               </select>
             </div>
             <div class="form-group">
@@ -2498,6 +2528,61 @@
     </div>
   </div>
 
+  <!-- MODAL: GESTOR SEGURO DE RUBROS / CATEGORÍAS (SINCRONIZADO EN LA NUBE) -->
+  <div class="modal-overlay" id="modal-manage-categories" style="display:none; z-index:105000;">
+    <div class="modal-window" style="max-width:540px; width:94%;">
+      <div class="modal-header">
+        <h3 class="modal-title">🏷️ Gestionar Rubros del Catálogo</h3>
+        <button type="button" class="close-modal-btn" data-close-modal="modal-manage-categories">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px; line-height:1.45;">
+          Crea nuevos rubros (ej. <strong>Cejas y Pestañas</strong>, <strong>Maquillaje</strong>, <strong>Skincare</strong>). Quedan disponibles al instante para cargar insumos y aparecen en la tienda pública en cuanto tengan al menos 1 producto activo.
+        </p>
+
+        <form id="form-add-category" class="cat-manager-add-row">
+          <input type="text" id="input-new-category-name" class="form-input" maxlength="40" placeholder="Ej: Maquillaje, Skincare, Acrílicos..." autocomplete="off" required>
+          <button type="submit" class="btn-primary" id="btn-submit-new-category" style="white-space:nowrap;">➕ Agregar</button>
+        </form>
+
+        <div id="cat-manager-list" class="cat-manager-list"></div>
+
+        <p style="font-size:0.74rem; color:var(--text-muted); margin-top:12px;">
+          🛡️ Protección activa: los rubros base y los rubros con productos asignados no pueden eliminarse por error para mantener tu catálogo intacto.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: COMPARTIR ENLACE PÚBLICO DE LA TIENDA -->
+  <div class="modal-overlay" id="modal-share-store" style="display:none; z-index:105000;">
+    <div class="modal-window" style="max-width:460px; width:94%;">
+      <div class="modal-header">
+        <h3 class="modal-title">📤 Compartir Tienda Pública</h3>
+        <button type="button" class="close-modal-btn" data-close-modal="modal-share-store">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.84rem; color:var(--text-secondary); line-height:1.45;">
+          Comparte este enlace por WhatsApp, estados, bio de Instagram o TikTok. Tus clientas verán el catálogo al instante sin descargar nada.
+        </p>
+
+        <div class="share-link-box">
+          <input type="text" id="share-store-url-input" readonly value="">
+          <button type="button" class="btn-micro" id="btn-share-copy-inline" style="padding:6px 10px; font-weight:700;">📋 Copiar</button>
+        </div>
+
+        <div class="share-actions-grid">
+          <button type="button" class="btn-primary" id="btn-share-native" style="justify-content:center;">📱 Compartir desde Teléfono</button>
+          <button type="button" class="btn-secondary" id="btn-share-whatsapp" style="justify-content:center;">💬 Enviar por WhatsApp</button>
+        </div>
+
+        <div class="share-privacy-note">
+          🔒 <strong>Privacidad garantizada:</strong> este enlace es 100 % público para clientas. No incluye acceso ni atajos ocultos hacia tu App Interna ni tu información financiera.
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: ENCUADRADOR & ZOOM DE FOTOS 1080×1080 (BACKOFFICE) -->
   <div class="modal-overlay cropper-modal-overlay" id="modal-photo-cropper" style="display:none;">
     <div class="modal-window cropper-modal-window">
@@ -2546,6 +2631,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261216_v24"></script>
+  <script src="admin.js?v=20261217_v25"></script>
 </body>
 </html>
