@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-cache-v25';
+const CACHE_NAME = 'tiendas-yolo-cache-v26';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const STATIC_ASSETS = [
   './app.js',
   './admin.js',
   './manifest.webmanifest',
+  './manifest-admin.webmanifest',
   './manifest.json',
   './logo-yolo.png',
   './favicon.png',
@@ -63,7 +64,9 @@ self.addEventListener('fetch', event => {
     reqPath.endsWith('/') ||
     reqPath.endsWith('.html') ||
     reqPath.endsWith('.js') ||
-    reqPath.endsWith('.css');
+    reqPath.endsWith('.css') ||
+    reqPath.endsWith('.webmanifest') ||
+    reqPath.endsWith('manifest.json');
 
   // Network-First para HTML/JS/CSS: garantiza ver cada actualización al instante en la primera recarga
   if (isCodeOrHtml) {
