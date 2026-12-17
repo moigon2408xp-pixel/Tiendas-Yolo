@@ -208,6 +208,16 @@
           }
         } catch (e) {}
       }
+      // Sincronizar rubros / categorías personalizados desde la nube
+      if (cc.CUSTOM_CATEGORIES_JSON) {
+        try {
+          const parsedCats = JSON.parse(String(cc.CUSTOM_CATEGORIES_JSON));
+          if (Array.isArray(parsedCats)) {
+            state.config.customCategories = parsedCats.map(c => String(c || '').trim()).filter(Boolean);
+            populateEditorCategorySelect();
+          }
+        } catch (e) {}
+      }
       // Hidratar galerías multi-foto desde respaldo Config si Code.gs aún está en v2.0
       if (cc.PRODUCT_GALLERIES_JSON) {
         try {
@@ -1000,12 +1010,65 @@
     }
   }
 
+  // Rubros / categorías base + rubros personalizados creados desde App Interna
+  const DEFAULT_CATEGORIES = [
+    'Esmaltes Semipermanentes',
+    'Geles',
+    'Herramientas',
+    'Preparadores',
+    'Cejas y Pestañas',
+    'Pinceles',
+    'Limas',
+    'Tips Uñas Jelly y Softgel',
+    'Press ON',
+    'Uñas Postizas Decoradas',
+    'Decoraciones',
+    'Kits',
+    'Otros'
+  ];
+
+  function getAllAvailableCategories() {
+    const list = [];
+    const seen = new Set();
+    const pushUnique = (cat) => {
+      const clean = String(cat || '').trim();
+      if (!clean) return;
+      const k = clean.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(clean);
+      }
+    };
+    DEFAULT_CATEGORIES.forEach(pushUnique);
+    if (state.config && Array.isArray(state.config.customCategories)) {
+      state.config.customCategories.forEach(pushUnique);
+    }
+    (state.products || []).forEach(p => { if (p && p.categoria) pushUnique(p.categoria); });
+    return list;
+  }
+
+  function populateEditorCategorySelect(selectedVal = '') {
+    const sel = document.getElementById('pe-input-cat');
+    if (!sel) return;
+    const prevVal = selectedVal || sel.value;
+    const cats = getAllAvailableCategories();
+    sel.innerHTML = cats.map(c => {
+      const safe = c.replace(/"/g, '&quot;');
+      return `<option value="${safe}">${safe}</option>`;
+    }).join('');
+    if (prevVal && cats.includes(prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
   // Generador de códigos de producto (SKU) automáticos, únicos e irrepetibles
   function generateUniqueProductSKU(category, currentProducts = state.products) {
     const prefixes = {
       'Esmaltes Semipermanentes': 'ESM',
       'Preparadores': 'PREP',
+      'Cejas y Pestañas': 'CEJ',
       'Press ON': 'PON',
+      'Uñas Postizas Decoradas': 'UPO',
       'Pinceles': 'PIN',
       'Limas': 'LIM',
       'Tips Uñas Jelly y Softgel': 'TIP',
@@ -1017,7 +1080,16 @@
       'Esmaltes': 'ESM',
       'Kits': 'KIT'
     };
-    const prefix = prefixes[category] || 'YOLO';
+    let prefix = prefixes[category];
+    if (!prefix) {
+      const ascii = String(category || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z]/g, '')
+        .toUpperCase()
+        .slice(0, 3);
+      prefix = ascii.length >= 2 ? ascii : 'YOLO';
+    }
 
     const existingNums = (currentProducts || [])
       .map(p => {
@@ -1180,6 +1252,8 @@
     const map = {
       'Esmaltes Semipermanentes': wrap('<path d="M12 2a4 4 0 0 0-4 4v3h8V6a4 4 0 0 0-4-4z"></path><rect x="6" y="9" width="12" height="13" rx="2"></rect><line x1="12" y1="13" x2="12" y2="18"></line>'),
       'Preparadores': wrap('<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>'),
+      'Cejas y Pestañas': wrap('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path><circle cx="12" cy="12" r="2.5"></circle>'),
+      'Press ON': wrap('<rect x="7" y="3" width="10" height="18" rx="5"></rect><line x1="7" y1="13" x2="17" y2="13"></line>'),
       'Uñas Postizas Decoradas': wrap('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>'),
       'Pinceles': wrap('<path d="M18.37 2.63L14 7l3 3 4.37-4.37a2.12 2.12 0 1 0-3-3z"></path><path d="M9 12l-7 7v3h3l7-7"></path><path d="M13 8l3 3"></path>'),
       'Limas': wrap('<line x1="4" y1="20" x2="20" y2="4"></line><line x1="9" y1="15" x2="15" y2="9"></line>'),
@@ -1693,6 +1767,32 @@
 
     // Botón agregar al carrito
     const addBtn = document.getElementById('plb-add-cart-btn');
+    const shareBtn = document.getElementById('plb-share-btn');
+
+    if (shareBtn) {
+      shareBtn.addEventListener('click', async () => {
+        if (!lightboxState.prodId) return;
+        const prod = state.products.find(p => p.id === lightboxState.prodId);
+        if (!prod) return;
+        const pubPrice = getPublicBcvPrice(prod.precioUSD);
+        const storeUrl = new URL('./', window.location.href).href;
+        const shareText = `✨ *${prod.nombre}* — $${pubPrice.toFixed(2)} BCV en Tiendas Yolo® 🌸\nMira el catálogo aquí: ${storeUrl}`;
+        if (navigator.share) {
+          try {
+            await navigator.share({ title: `${prod.nombre} | Tiendas Yolo®`, text: shareText, url: storeUrl });
+            return;
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;
+          }
+        }
+        try {
+          await navigator.clipboard.writeText(shareText);
+          showToast('📋 Enlace del producto copiado para compartir.', 'success');
+        } catch (e) {
+          window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank', 'noopener');
+        }
+      });
+    }
     const minusBtn = document.getElementById('plb-qty-minus');
     const plusBtn = document.getElementById('plb-qty-plus');
     if (addBtn) {
@@ -1723,6 +1823,32 @@
     const minusBtn = document.getElementById('plb-qty-minus');
     const plusBtn = document.getElementById('plb-qty-plus');
     const addBtn = document.getElementById('plb-add-cart-btn');
+    const shareBtn = document.getElementById('plb-share-btn');
+
+    if (shareBtn) {
+      shareBtn.addEventListener('click', async () => {
+        if (!lightboxState.prodId) return;
+        const prod = state.products.find(p => p.id === lightboxState.prodId);
+        if (!prod) return;
+        const pubPrice = getPublicBcvPrice(prod.precioUSD);
+        const storeUrl = new URL('./', window.location.href).href;
+        const shareText = `✨ *${prod.nombre}* — $${pubPrice.toFixed(2)} BCV en Tiendas Yolo® 🌸\nMira el catálogo aquí: ${storeUrl}`;
+        if (navigator.share) {
+          try {
+            await navigator.share({ title: `${prod.nombre} | Tiendas Yolo®`, text: shareText, url: storeUrl });
+            return;
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;
+          }
+        }
+        try {
+          await navigator.clipboard.writeText(shareText);
+          showToast('📋 Enlace del producto copiado para compartir.', 'success');
+        } catch (e) {
+          window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank', 'noopener');
+        }
+      });
+    }
 
     const toggleZoom = () => {
       if (!stage) return;
@@ -3415,8 +3541,9 @@
     const prod = state.products.find(p => p.id === prodId);
     if (!prod) return;
 
-    const catSel = document.getElementById('pe-input-cat');
     const targetCat = prod.categoria || 'Esmaltes Semipermanentes';
+    populateEditorCategorySelect(targetCat);
+    const catSel = document.getElementById('pe-input-cat');
     ensureCategoryOptionExists(catSel, targetCat);
 
     document.getElementById('pe-input-id').value = prod.id;
@@ -3538,6 +3665,7 @@
   }
 
   function openNewProduct() {
+    populateEditorCategorySelect('Esmaltes Semipermanentes');
     document.getElementById('pe-input-id').value = '';
     document.getElementById('pe-input-name').value = '';
     document.getElementById('pe-input-cat').value = 'Esmaltes Semipermanentes';
@@ -3782,172 +3910,37 @@
   }
 
   // ============================================================================
-  // ATAJOS SEPARADOS & SEGURIDAD ESTRICTA POR USUARIO (PIN INDIVIDUAL)
+  // BLINDAJE TOTAL DE TIENDA PÚBLICA (v25)
+  // Sin atajos ocultos ni pantallas de login accesibles para clientas.
+  // El Modo Edición solo se habilita si el propietario ingresó previamente
+  // con su PIN individual desde el enlace privado `admin.html`.
   // ============================================================================
   function initAdminSecurityAndShortcuts() {
     const editorBar = document.getElementById('editor-control-bar');
-    const footerAdminBox = document.getElementById('footer-admin-box');
     const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true';
+    const urlParams = new URLSearchParams(window.location.search);
+    const wantsEditMode = urlParams.get('mode') === 'edit';
 
     function unlockAdminFeatures() {
-      sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
       document.body.classList.add('admin-authorized');
       if (editorBar) editorBar.style.display = 'flex';
-      if (footerAdminBox) footerAdminBox.style.display = 'block';
     }
 
-    // Solo mantener desbloqueo si ya existe sesión autenticada en esta pestaña (sin bypass por URL)
     if (hasSessionAuth) {
       unlockAdminFeatures();
-    }
-
-    let pendingAuthMode = 'editor';
-    const pinModal = document.getElementById('modal-web-pin-auth');
-    const pinForm = document.getElementById('form-web-pin-auth');
-    const pinUserSel = document.getElementById('web-pin-user');
-    const pinInput = document.getElementById('web-pin-input');
-    const pinErrEl = document.getElementById('web-pin-error');
-    const pinTitleEl = document.getElementById('web-pin-modal-title');
-    const pinSubEl = document.getElementById('web-pin-modal-sub');
-    const pinSubmitBtn = document.getElementById('btn-submit-web-pin');
-    const closeWebPin = () => { if (pinModal) pinModal.style.display = 'none'; };
-
-    const btnCloseWebPin = document.getElementById('btn-close-web-pin');
-    const btnCancelWebPin = document.getElementById('btn-cancel-web-pin');
-    if (btnCloseWebPin) btnCloseWebPin.addEventListener('click', closeWebPin);
-    if (btnCancelWebPin) btnCancelWebPin.addEventListener('click', closeWebPin);
-
-    function openWebPinModal(mode) {
-      pendingAuthMode = mode || 'editor';
-      if (!pinModal) return;
-      const lastUser = normalizePinUserId(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely');
-      if (pinUserSel) pinUserSel.value = lastUser;
-      if (pinInput) pinInput.value = '';
-      if (pinErrEl) { pinErrEl.style.display = 'none'; pinErrEl.textContent = ''; }
-      if (pinTitleEl) {
-        pinTitleEl.textContent = pendingAuthMode === 'admin' ? '💼 Acceso App Interna' : '✏️ Acceso Modo Edición';
+      if (wantsEditMode) {
+        // Limpiar ?mode=edit de la barra de dirección para mantener URL limpia
+        try {
+          const cleanUrl = window.location.pathname + window.location.hash;
+          window.history.replaceState({}, document.title, cleanUrl);
+        } catch (e) {}
+        setTimeout(() => { if (!state.isEditMode) toggleLiveEditMode(); }, 250);
       }
-      if (pinSubEl) {
-        pinSubEl.textContent = 'Selecciona tu usuario e ingresa tu PIN personal (sin claves por defecto si ya lo cambiaste):';
-      }
-      pinModal.style.display = 'flex';
-      setTimeout(() => { if (pinInput) pinInput.focus(); }, 60);
-    }
-
-    if (pinForm) {
-      pinForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const selectedUser = normalizePinUserId(pinUserSel ? pinUserSel.value : 'iyasely');
-        const entered = pinInput ? pinInput.value.trim() : '';
-        if (!entered) return;
-
-        let valid = verifyUserPinLocal(selectedUser, entered);
-        if (!valid) {
-          // Refrescar desde la nube una vez por si el PIN se cambió desde otro dispositivo
-          if (pinSubmitBtn) { pinSubmitBtn.disabled = true; pinSubmitBtn.textContent = '⏳ Verificando...'; }
-          try { await syncCatalogFromCloud(); } catch (err) {}
-          valid = verifyUserPinLocal(selectedUser, entered);
-          if (pinSubmitBtn) { pinSubmitBtn.disabled = false; pinSubmitBtn.textContent = '🔓 Validar PIN'; }
-        }
-
-        if (valid) {
-          sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
-          sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', selectedUser);
-          closeWebPin();
-          if (pendingAuthMode === 'admin') {
-            window.location.href = 'admin.html';
-          } else {
-            unlockAdminFeatures();
-            if (!state.isEditMode) toggleLiveEditMode();
-          }
-        } else {
-          if (pinErrEl) {
-            pinErrEl.textContent = '❌ PIN incorrecto para el usuario seleccionado.';
-            pinErrEl.style.display = 'block';
-          }
-          if (pinInput) { pinInput.value = ''; pinInput.focus(); }
-        }
-      });
-    }
-
-    // A. Atajo directo para ACTIVAR MODO EDICIÓN EN PANTALLA:
-    function triggerLiveEditor() {
-      if (state.isEditMode) {
-        toggleLiveEditMode();
-        return;
-      }
-      if (sessionStorage.getItem('TY_ADMIN_AUTH') === 'true') {
-        unlockAdminFeatures();
-        toggleLiveEditMode();
-        return;
-      }
-      openWebPinModal('editor');
-    }
-
-    // B. Atajo directo para ENTRAR A LA APP INTERNA (admin.html - Finanzas):
-    function triggerAdminApp() {
-      if (sessionStorage.getItem('TY_ADMIN_AUTH') === 'true') {
-        window.location.href = 'admin.html';
-        return;
-      }
-      openWebPinModal('admin');
-    }
-
-    window._TY_triggerLiveEditor = triggerLiveEditor;
-    window._TY_triggerAdminApp = triggerAdminApp;
-
-    // 1. Atajos de teclado independientes:
-    window.addEventListener('keydown', (e) => {
-      // Ctrl + Shift + E -> Activa Modo Edición en Vivo
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        triggerLiveEditor();
-      }
-      // Ctrl + Shift + A o Ctrl + Shift + I -> Va directo a la App Interna (admin.html)
-      if (e.ctrlKey && e.shiftKey && (e.key.toLowerCase() === 'a' || e.key.toLowerCase() === 'i')) {
-        e.preventDefault();
-        triggerAdminApp();
-      }
-    });
-
-    // 2. Toques en móviles:
-    // Triple toque en el Logo -> Activa Modo Edición
-    const logoTrigger = document.getElementById('brand-logo-trigger');
-    if (logoTrigger) {
-      let tapCount = 0;
-      let tapTimer = null;
-      logoTrigger.addEventListener('click', (e) => {
-        if (state.isEditMode) {
-          e.preventDefault();
-        }
-        tapCount++;
-        if (tapCount === 1) {
-          tapTimer = setTimeout(() => { tapCount = 0; }, 600);
-        } else if (tapCount >= 3) {
-          e.preventDefault();
-          clearTimeout(tapTimer);
-          tapCount = 0;
-          triggerLiveEditor();
-        }
-      });
-    }
-
-    // Doble toque en el Copyright del Footer -> Va directo a la App Interna
-    const footerTrigger = document.getElementById('footer-copyright-trigger');
-    if (footerTrigger) {
-      let fTapCount = 0;
-      let fTapTimer = null;
-      footerTrigger.addEventListener('click', (e) => {
-        fTapCount++;
-        if (fTapCount === 1) {
-          fTapTimer = setTimeout(() => { fTapCount = 0; }, 500);
-        } else if (fTapCount >= 2) {
-          e.preventDefault();
-          clearTimeout(fTapTimer);
-          fTapCount = 0;
-          triggerAdminApp();
-        }
-      });
+    } else if (wantsEditMode) {
+      // Si alguien externo intenta abrir ?mode=edit sin haberse autenticado en admin.html, ignorar y limpiar URL
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (e) {}
     }
   }
 
@@ -4442,6 +4435,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       btnExitEditor.addEventListener('click', () => {
         if (state.isEditMode) toggleLiveEditMode();
         document.getElementById('editor-control-bar').style.display = 'none';
+        document.body.classList.remove('admin-authorized');
       });
     }
 
@@ -4966,16 +4960,6 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     openLearningGuideModal,
     openGpsCalculatorModal,
     generateFormalQuote,
-    triggerLiveEditor: () => {
-      if (typeof window._TY_triggerLiveEditor === 'function') {
-        window._TY_triggerLiveEditor();
-      }
-    },
-    triggerAdminApp: () => {
-      if (typeof window._TY_triggerAdminApp === 'function') {
-        window._TY_triggerAdminApp();
-      }
-    },
     viewPastTicket: function (orderId) {
       const order = state.orders.find(o => o.id === orderId);
       if (order) {
