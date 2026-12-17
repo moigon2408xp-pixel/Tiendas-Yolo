@@ -313,20 +313,107 @@
   }
 
   // ============================================================================
-  // CÓDIGOS SKU ÚNICOS E IRREPETIBLES POR PRODUCTO
+  // RUBROS / CATEGORÍAS BASE + PERSONALIZADOS Y CÓDIGOS SKU ÚNICOS
   // ============================================================================
+  const DEFAULT_CATEGORIES_ADMIN = [
+    'Esmaltes Semipermanentes',
+    'Geles',
+    'Herramientas',
+    'Preparadores',
+    'Cejas y Pestañas',
+    'Pinceles',
+    'Limas',
+    'Tips Uñas Jelly y Softgel',
+    'Press ON',
+    'Uñas Postizas Decoradas',
+    'Decoraciones',
+    'Kits',
+    'Otros'
+  ];
+
   const SKU_CATEGORY_PREFIXES = {
+    'Esmaltes Semipermanentes': 'ESM',
     'Esmaltes y Geles': 'ESM',
-    'Kits': 'KIT',
+    'Geles': 'GEL',
+    'Herramientas': 'HER',
+    'Preparadores': 'PREP',
+    'Cejas y Pestañas': 'CEJ',
+    'Pinceles': 'PIN',
     'Pinceles y Herramientas': 'PIN',
+    'Limas': 'LIM',
+    'Tips Uñas Jelly y Softgel': 'TIP',
     'Tips y Extensiones': 'TIP',
+    'Press ON': 'PON',
+    'Uñas Postizas Decoradas': 'UPO',
+    'Decoraciones': 'DEC',
+    'Decoración': 'DEC',
+    'Kits': 'KIT',
     'Líquidos y Preparación': 'LIQ',
     'Pestañas y Belleza': 'PES',
-    'Decoración': 'DEC'
+    'Otros': 'YOLO'
   };
 
+  function normalizeCategoryKeyAdmin(name) {
+    return String(name || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function sanitizeCategoryNameAdmin(raw) {
+    return String(raw || '')
+      .replace(/[<>"'`\\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+  }
+
+  function getAllCategoriesAdmin() {
+    const list = [];
+    const seen = new Set();
+    const pushUnique = (cat) => {
+      const clean = sanitizeCategoryNameAdmin(cat);
+      if (!clean) return;
+      const k = normalizeCategoryKeyAdmin(clean);
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(clean);
+      }
+    };
+    DEFAULT_CATEGORIES_ADMIN.forEach(pushUnique);
+    if (state.config && Array.isArray(state.config.customCategories)) {
+      state.config.customCategories.forEach(pushUnique);
+    }
+    (state.products || []).forEach(p => { if (p && p.categoria) pushUnique(p.categoria); });
+    return list;
+  }
+
+  function populateAdminCategorySelect(selectedVal = '') {
+    const sel = document.getElementById('prod-category');
+    if (!sel) return;
+    const prevVal = selectedVal || sel.value;
+    const cats = getAllCategoriesAdmin();
+    sel.innerHTML = cats.map(c => `<option value="${escapeHtmlAdmin(c)}">${escapeHtmlAdmin(c)}</option>`).join('');
+    if (prevVal && cats.includes(prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  function getCategorySkuPrefix(category) {
+    if (SKU_CATEGORY_PREFIXES[category]) return SKU_CATEGORY_PREFIXES[category];
+    const ascii = String(category || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z]/g, '')
+      .toUpperCase()
+      .slice(0, 3);
+    return ascii.length >= 2 ? ascii : 'YOLO';
+  }
+
   function generateUniqueProductSKU(category, currentProducts = []) {
-    const prefix = SKU_CATEGORY_PREFIXES[category] || 'YOLO';
+    const prefix = getCategorySkuPrefix(category);
     const regex = new RegExp(`^${prefix}-(\\d{3,})$`, 'i');
 
     let highestNum = 0;
@@ -999,6 +1086,15 @@
             }
           } catch (e) {}
         }
+        if (cc.CUSTOM_CATEGORIES_JSON) {
+          try {
+            const parsedCats = JSON.parse(String(cc.CUSTOM_CATEGORIES_JSON));
+            if (Array.isArray(parsedCats)) {
+              state.config.customCategories = parsedCats.map(sanitizeCategoryNameAdmin).filter(Boolean);
+              populateAdminCategorySelect();
+            }
+          } catch (e) {}
+        }
         if (cc.PRODUCT_GALLERIES_JSON) {
           try {
             const galMap = JSON.parse(String(cc.PRODUCT_GALLERIES_JSON));
@@ -1078,6 +1174,7 @@
     renderFinancesTable();
     renderInventoryTable();
     renderClientsGrid();
+    populateAdminCategorySelect();
     loadSettingsInputs();
   }
 
@@ -3319,6 +3416,7 @@
     const delBtn = document.getElementById('btn-delete-product-admin');
     const catSel = document.getElementById('prod-category');
     const statusEl = document.getElementById('prod-upload-status');
+    populateAdminCategorySelect(prod ? prod.categoria : '');
     form.reset();
     if (statusEl) statusEl.textContent = '';
 
@@ -4181,6 +4279,215 @@
           );
         });
         adminGalInput.value = '';
+      });
+    }
+
+    // =========================================================================
+    // GESTOR SEGURO DE RUBROS / CATEGORÍAS (SINCRONIZADO EN LA NUBE)
+    // =========================================================================
+    const catModal = document.getElementById('modal-manage-categories');
+    const catListEl = document.getElementById('cat-manager-list');
+    const catForm = document.getElementById('form-add-category');
+    const catInput = document.getElementById('input-new-category-name');
+    const baseKeys = new Set(DEFAULT_CATEGORIES_ADMIN.map(normalizeCategoryKeyAdmin));
+
+    function renderCategoriesManager() {
+      if (!catListEl) return;
+      const allCats = getAllCategoriesAdmin();
+      catListEl.innerHTML = allCats.map(cat => {
+        const isBase = baseKeys.has(normalizeCategoryKeyAdmin(cat));
+        const usedCount = (state.products || []).filter(p => normalizeCategoryKeyAdmin(p.categoria) === normalizeCategoryKeyAdmin(cat)).length;
+        const canDelete = !isBase && usedCount === 0;
+        const safeCat = escapeHtmlAdmin(cat);
+        return `
+          <div class="cat-manager-row">
+            <div class="cat-manager-info">
+              <span class="cat-manager-name">${safeCat}</span>
+              <span class="cat-badge-type ${isBase ? 'base' : 'custom'}">${isBase ? 'Base' : 'Personalizado'}</span>
+              <span class="cat-manager-count">${usedCount} ${usedCount === 1 ? 'insumo' : 'insumos'}</span>
+            </div>
+            ${canDelete
+              ? `<button type="button" class="btn-secondary" data-del-cat="${safeCat}" style="padding:4px 10px; font-size:0.74rem; color:#dc2626; border-color:rgba(220,38,38,0.3);">🗑️ Quitar</button>`
+              : `<span style="font-size:0.72rem; color:var(--text-muted); font-weight:600;">${isBase ? '🔒 Base' : '🔒 En uso'}</span>`
+            }
+          </div>
+        `;
+      }).join('');
+
+      catListEl.querySelectorAll('[data-del-cat]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const targetCat = btn.dataset.delCat;
+          if (!targetCat) return;
+          const usedCount = (state.products || []).filter(p => normalizeCategoryKeyAdmin(p.categoria) === normalizeCategoryKeyAdmin(targetCat)).length;
+          if (usedCount > 0) {
+            showToast(`No se puede eliminar "${targetCat}" porque tiene ${usedCount} insumo(s) asignados.`, 'error');
+            return;
+          }
+          if (!confirm(`¿Quitar el rubro personalizado "${targetCat}"?`)) return;
+          const kDel = normalizeCategoryKeyAdmin(targetCat);
+          state.config.customCategories = (state.config.customCategories || []).filter(c => normalizeCategoryKeyAdmin(c) !== kDel);
+          saveState();
+          populateAdminCategorySelect();
+          renderCategoriesManager();
+          await syncWithSheets('update_config', {
+            key: 'CUSTOM_CATEGORIES_JSON',
+            value: JSON.stringify(state.config.customCategories)
+          }, true);
+          showToast(`🗑️ Rubro "${targetCat}" eliminado y sincronizado.`, 'success');
+        });
+      });
+    }
+
+    async function addCustomCategorySafe(rawName) {
+      const clean = sanitizeCategoryNameAdmin(rawName);
+      if (clean.length < 2) {
+        showToast('Escribe un nombre de rubro válido (mínimo 2 letras).', 'error');
+        return null;
+      }
+      const existingAll = getAllCategoriesAdmin();
+      const normNew = normalizeCategoryKeyAdmin(clean);
+      if (existingAll.some(c => normalizeCategoryKeyAdmin(c) === normNew)) {
+        showToast(`El rubro "${clean}" ya existe en tu catálogo.`, 'info');
+        return null;
+      }
+      const currentCustom = Array.isArray(state.config.customCategories) ? state.config.customCategories.slice() : [];
+      if (currentCustom.length >= 30) {
+        showToast('Se alcanzó el límite seguro de 30 rubros personalizados.', 'error');
+        return null;
+      }
+      currentCustom.push(clean);
+      state.config.customCategories = currentCustom;
+      saveState();
+      populateAdminCategorySelect(clean);
+      renderCategoriesManager();
+      const res = await syncWithSheets('update_config', {
+        key: 'CUSTOM_CATEGORIES_JSON',
+        value: JSON.stringify(currentCustom)
+      }, true);
+      showToast(
+        (res && res.success)
+          ? `☁️ Rubro "${clean}" guardado en la nube y listo para usar.`
+          : `🏷️ Rubro "${clean}" agregado localmente.`,
+        'success'
+      );
+      return clean;
+    }
+
+    function openCategoriesManagerModal() {
+      renderCategoriesManager();
+      if (catInput) catInput.value = '';
+      if (catModal) catModal.style.display = 'flex';
+      setTimeout(() => { if (catInput) catInput.focus(); }, 60);
+    }
+
+    const btnManageCats = document.getElementById('btn-manage-categories');
+    const btnOpenCatsCfg = document.getElementById('btn-open-categories-from-cfg');
+    if (btnManageCats) btnManageCats.addEventListener('click', openCategoriesManagerModal);
+    if (btnOpenCatsCfg) btnOpenCatsCfg.addEventListener('click', openCategoriesManagerModal);
+
+    if (catForm) {
+      catForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!catInput) return;
+        const submitBtn = document.getElementById('btn-submit-new-category');
+        if (submitBtn) submitBtn.disabled = true;
+        const added = await addCustomCategorySafe(catInput.value);
+        if (submitBtn) submitBtn.disabled = false;
+        if (added) catInput.value = '';
+      });
+    }
+
+    const btnInlineAddCat = document.getElementById('btn-inline-add-category');
+    if (btnInlineAddCat) {
+      btnInlineAddCat.addEventListener('click', async () => {
+        const typed = prompt('🏷️ Nombre del nuevo rubro / categoría (ej: Maquillaje, Skincare):');
+        if (!typed) return;
+        const added = await addCustomCategorySafe(typed);
+        if (added) {
+          const catSelEl = document.getElementById('prod-category');
+          if (catSelEl) {
+            catSelEl.value = added;
+            const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+            if (!prodId) {
+              const skuInput = document.getElementById('prod-sku');
+              if (skuInput) skuInput.value = generateUniqueProductSKU(added, state.products);
+            }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // COMPARTIR ENLACE PÚBLICO DE LA TIENDA (GARANTIZADO SIN admin.html)
+    // =========================================================================
+    function getCleanPublicStoreUrl() {
+      try {
+        const u = new URL('./', window.location.href);
+        u.search = '';
+        u.hash = '';
+        return u.href;
+      } catch (e) {
+        return window.location.href.replace(/admin\.html.*$/i, '');
+      }
+    }
+
+    const shareModal = document.getElementById('modal-share-store');
+    const shareUrlInput = document.getElementById('share-store-url-input');
+    const btnShareTop = document.getElementById('btn-share-store-top');
+    const btnShareCfg = document.getElementById('btn-share-store-from-cfg');
+    const btnShareCopyInline = document.getElementById('btn-share-copy-inline');
+    const btnShareNative = document.getElementById('btn-share-native');
+    const btnShareWa = document.getElementById('btn-share-whatsapp');
+
+    function openShareStoreModal() {
+      const publicUrl = getCleanPublicStoreUrl();
+      if (shareUrlInput) shareUrlInput.value = publicUrl;
+      if (shareModal) shareModal.style.display = 'flex';
+    }
+
+    async function copyPublicStoreLink() {
+      const publicUrl = getCleanPublicStoreUrl();
+      try {
+        await navigator.clipboard.writeText(publicUrl);
+        showToast('📋 Enlace público de la tienda copiado. ¡Listo para pegar!', 'success');
+      } catch (e) {
+        if (shareUrlInput) {
+          shareUrlInput.select();
+          document.execCommand('copy');
+          showToast('📋 Enlace público copiado.', 'success');
+        }
+      }
+    }
+
+    if (btnShareTop) btnShareTop.addEventListener('click', openShareStoreModal);
+    if (btnShareCfg) btnShareCfg.addEventListener('click', openShareStoreModal);
+    if (btnShareCopyInline) btnShareCopyInline.addEventListener('click', copyPublicStoreLink);
+
+    if (btnShareNative) {
+      btnShareNative.addEventListener('click', async () => {
+        const publicUrl = getCleanPublicStoreUrl();
+        const inviteText = '✨🌸 ¡Conoce el catálogo oficial de Tiendas Yolo®! Insumos para uñas, cejas, pestañas y belleza con precios actualizados al día:';
+        if (navigator.share) {
+          try {
+            await navigator.share({
+              title: 'Tiendas Yolo® | Catálogo Oficial',
+              text: inviteText,
+              url: publicUrl
+            });
+            return;
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;
+          }
+        }
+        await copyPublicStoreLink();
+      });
+    }
+
+    if (btnShareWa) {
+      btnShareWa.addEventListener('click', () => {
+        const publicUrl = getCleanPublicStoreUrl();
+        const msg = `✨🌸 ¡Hola! Te invito a ver el catálogo oficial de *Tiendas Yolo®* con todos nuestros insumos y precios actualizados:\n${publicUrl}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
       });
     }
 
