@@ -661,6 +661,7 @@
 
   function handleLockSession() {
     sessionStorage.removeItem(PIN_SESSION_KEY);
+    try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
     checkAuthentication();
   }
 
@@ -4488,6 +4489,49 @@
         const publicUrl = getCleanPublicStoreUrl();
         const msg = `✨🌸 ¡Hola! Te invito a ver el catálogo oficial de *Tiendas Yolo®* con todos nuestros insumos y precios actualizados:\n${publicUrl}`;
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+      });
+    }
+
+    // Enlace seguro hacia Modo Edición Web (compatible con app instalada Administrador en Android/iPhone)
+    const btnOpenLiveEditor = document.getElementById('btn-open-live-editor');
+    if (btnOpenLiveEditor) {
+      btnOpenLiveEditor.addEventListener('click', () => {
+        if (sessionStorage.getItem(PIN_SESSION_KEY) === 'true') {
+          try {
+            localStorage.setItem('TY_ADMIN_EDIT_HANDOFF', JSON.stringify({
+              active: true,
+              user: sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely',
+              exp: Date.now() + 2 * 60 * 60 * 1000
+            }));
+          } catch (e) {}
+        }
+      });
+    }
+
+    // Instalación independiente como App / Ícono "Administrador" en Android & iPhone
+    let deferredAdminPwaPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredAdminPwaPrompt = e;
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    const btnInstallAdminPwa = document.getElementById('btn-install-admin-pwa');
+    if (btnInstallAdminPwa) {
+      btnInstallAdminPwa.addEventListener('click', async () => {
+        if (deferredAdminPwaPrompt) {
+          deferredAdminPwaPrompt.prompt();
+          try { await deferredAdminPwaPrompt.userChoice; } catch (e) {}
+          deferredAdminPwaPrompt = null;
+          return;
+        }
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isIOS) {
+          alert('📲 Cómo dejar el ícono "Administrador" en tu iPhone:\n\n1. Toca el botón Compartir (⎋) en Safari.\n2. Elige "Agregar a pantalla de inicio".\n3. Verifica que diga "Administrador" y toca Agregar.');
+        } else {
+          alert('📲 Cómo dejar el ícono "Administrador" en tu Android:\n\n1. Toca los 3 puntos (⋮) arriba a la derecha en Chrome.\n2. Toca "Añadir a pantalla de inicio".\n3. Elige "Instalar" o "Crear acceso directo" con el nombre "Administrador".\n\n(Quedará como un ícono aparte del de Tiendas Yolo).');
+        }
       });
     }
 
