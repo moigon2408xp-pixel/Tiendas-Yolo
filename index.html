@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=29">
-  <link rel="apple-touch-icon" href="icon-192.png?v=29">
-  <link rel="manifest" href="manifest.webmanifest?v=29">
+  <link rel="icon" type="image/png" href="favicon.png?v=30">
+  <link rel="apple-touch-icon" href="icon-192.png?v=30">
+  <link rel="manifest" href="manifest.webmanifest?v=30">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,7 +27,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261218_v29">
+  <link rel="stylesheet" href="styles.css?v=20261218_v30">
 </head>
 
 <body class="theme-light">
@@ -454,6 +454,15 @@
 
         <!-- FORMULARIO DE DESPACHO Y CLIENTE -->
         <div class="cart-delivery-section">
+          <div class="cart-guest-login-banner" id="cart-guest-login-banner" style="display:none;">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <span style="font-size:1.15rem;">🔐</span>
+              <span style="font-size:0.77rem; line-height:1.3; color:var(--text-secondary);">
+                <strong style="color:var(--ty-primary-dark);">¿Ya tienes cuenta?</strong> Inicia sesión para cargar tus datos y GPS automáticamente.
+              </span>
+            </div>
+            <button type="button" class="btn-cart-quick-login" id="btn-cart-open-login">Entrar</button>
+          </div>
           <div class="section-title-with-pill">
             <h4 class="section-micro-heading">📋 Datos de Entrega y Facturación</h4>
             <button type="button" class="btn-autofill-account" id="btn-cart-autofill" style="display:none;">
@@ -953,136 +962,179 @@
 
       <div class="modal-body">
 
-        <!-- VISTA: REGISTRO / EDICIÓN DE PERFIL -->
+        <!-- VISTA: INICIO DE SESIÓN Y REGISTRO DE CLIENTA (PERSISTENTE TIPO APP) -->
         <div id="account-view-form">
-          <div class="club-intro-card">
-            <h4>💎 ¡Crea tu perfil y ahorra tiempo en cada pedido!</h4>
-            <p>Al guardar tus datos, tus notas de entrega y pedidos se llenarán solos sin tener que volver a
-              escribirlos. Además acumularás tus compras en el club.</p>
+          <div class="client-auth-tabs" id="client-auth-tabs">
+            <button type="button" class="client-auth-tab active" data-auth-tab="login" id="btn-auth-tab-login">
+              🔑 Iniciar Sesión
+            </button>
+            <button type="button" class="client-auth-tab" data-auth-tab="register" id="btn-auth-tab-register">
+              ✨ Crear Cuenta
+            </button>
           </div>
 
-          <!-- ACCESO / RECUPERACIÓN RÁPIDA POR NÚMERO DE TELÉFONO WHATSAPP -->
-          <div class="auth-phone-lookup-card"
-            style="background:linear-gradient(135deg, rgba(196, 109, 145, 0.08), rgba(244, 191, 211, 0.25)); border:1.5px solid var(--ty-rose-gold); border-radius:var(--radius-md); padding:14px; margin-bottom:16px;">
-            <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
-              <span style="font-size:1.3rem;">📲</span>
-              <strong style="font-size:0.88rem; color:var(--ty-primary);">¿Compraste previamente por WhatsApp o en
-                Tienda?</strong>
+          <!-- PANEL 1: INICIAR SESIÓN PERSISTENTE -->
+          <div id="account-panel-login">
+            <div class="club-intro-card" style="margin-bottom:14px;">
+              <h4>🌸 ¡Bienvenida a tu App Tiendas Yolo®!</h4>
+              <p>Inicia sesión con tu número de WhatsApp y tu PIN personal de 4 dígitos. Tu sesión quedará guardada en este dispositivo para comprar en 1 toque sin volver a escribir tus datos ni tu GPS.</p>
             </div>
-            <p style="font-size:0.77rem; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
-              Si el equipo de Tiendas Yolo registró tus compras previas, ingresa tu número y recuperaremos tu cuenta,
-              datos y pedidos acumulados en un toque:
-            </p>
-            <div style="display:flex; gap:8px;">
-              <input type="tel" id="lookup-phone-input" class="form-input" placeholder="Ej: 0414-6553430 o 0426-5604070"
-                style="font-size:0.86rem; flex:1;">
-              <button type="button" class="btn-primary" id="btn-lookup-phone"
-                style="padding:8px 14px; font-size:0.8rem; white-space:nowrap;">
-                🔍 Buscar mi Cuenta
+
+            <form id="form-client-login">
+              <div class="form-group">
+                <label for="login-phone-input" class="form-label">Teléfono WhatsApp: *</label>
+                <input type="tel" id="login-phone-input" class="form-input" placeholder="Ej: 0414-6553430" autocomplete="tel" required>
+              </div>
+
+              <div class="form-group">
+                <label for="login-pin-input" class="form-label">Tu PIN Personal (4 dígitos): *</label>
+                <input type="password" id="login-pin-input" class="form-input" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="current-password" required style="letter-spacing:0.25em; font-weight:800; font-size:1.05rem;">
+                <p style="font-size:0.72rem; color:var(--text-muted); margin-top:4px; margin-bottom:0;">
+                  💡 Si ya compraste antes por WhatsApp o en tienda y es tu primera vez aquí, escribe el PIN de 4 dígitos que deseas crear para activar tu acceso.
+                </p>
+              </div>
+
+              <label class="client-keep-session-row">
+                <input type="checkbox" id="login-keep-session" checked>
+                <span>Mantener mi sesión iniciada en este dispositivo (experiencia App)</span>
+              </label>
+
+              <div id="lookup-phone-feedback" style="display:none; margin:10px 0; font-size:0.8rem; font-weight:600; padding:10px 12px; border-radius:10px;"></div>
+
+              <button type="submit" class="btn-primary-payment" id="btn-submit-client-login">
+                🔓 Iniciar Sesión en mi Cuenta
+              </button>
+            </form>
+
+            <div style="text-align:center; margin-top:12px;">
+              <button type="button" class="btn-ghost" id="btn-switch-to-register" style="font-size:0.8rem; color:var(--ty-primary-dark); font-weight:700;">
+                ¿Primera vez en Tiendas Yolo®? Crear mi cuenta gratis →
               </button>
             </div>
-            <div id="lookup-phone-feedback" style="display:none; margin-top:8px; font-size:0.78rem; font-weight:600;">
-            </div>
           </div>
 
-          <div class="learning-guide-banner" id="btn-help-guide-banner"
-            style="background:linear-gradient(135deg, rgba(112, 26, 73, 0.08), rgba(212, 143, 160, 0.16)); border:1px solid var(--ty-rose-gold); border-radius:var(--radius-md); padding:10px 14px; margin-bottom:14px; cursor:pointer; display:flex; align-items:center; justify-content:space-between;">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:1.4rem;">🎓</span>
-              <div>
-                <strong style="font-size:0.85rem; color:var(--ty-primary);">¿Cómo usar la App y el Club?</strong>
-                <p style="font-size:0.75rem; color:var(--text-secondary); margin:0;">Toca aquí para ver la guía
-                  interactiva paso a paso.</p>
-              </div>
-            </div>
-            <span style="font-weight:700; color:var(--ty-rose-gold); font-size:0.85rem;">Ver Guía →</span>
-          </div>
-
-          <form id="form-account-profile">
-            <div class="form-group">
-              <label for="acc-input-name" class="form-label">Nombre y Apellido: *</label>
-              <input type="text" id="acc-input-name" class="form-input" placeholder="Ej: Andrea González" required>
+          <!-- PANEL 2: CREAR CUENTA / EDITAR PERFIL -->
+          <div id="account-panel-register" style="display:none;">
+            <div class="club-intro-card" id="register-intro-card">
+              <h4>💎 ¡Crea tu cuenta y ahorra tiempo en cada pedido!</h4>
+              <p>Tus datos personales, dirección y ubicación GPS quedarán guardados de forma persistente en tu sesión y en la nube. Además acumularás pedidos para el Club VIP.</p>
             </div>
 
-            <div class="form-grid-2">
+            <form id="form-account-profile">
               <div class="form-group">
-                <label for="acc-input-phone" class="form-label">Teléfono WhatsApp: *</label>
-                <input type="tel" id="acc-input-phone" class="form-input" placeholder="0414-6553430" required>
+                <label for="acc-input-name" class="form-label">Nombre y Apellido: *</label>
+                <input type="text" id="acc-input-name" class="form-input" placeholder="Ej: Andrea González" autocomplete="name" required>
               </div>
-              <div class="form-group">
-                <label for="acc-input-doc" class="form-label">Cédula / RIF:</label>
-                <input type="text" id="acc-input-doc" class="form-input" placeholder="V-28123456">
-              </div>
-            </div>
 
-            <div class="form-grid-2">
-              <div class="form-group">
-                <label for="acc-input-salon" class="form-label">Salón o Estudio de Uñas:</label>
-                <input type="text" id="acc-input-salon" class="form-input" placeholder="Ej: Glow Nails Studio">
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="acc-input-phone" class="form-label">Teléfono WhatsApp: *</label>
+                  <input type="tel" id="acc-input-phone" class="form-input" placeholder="0414-6553430" autocomplete="tel" required>
+                </div>
+                <div class="form-group">
+                  <label for="acc-input-pin" class="form-label" id="acc-pin-label">PIN Personal (4 dígitos): *</label>
+                  <input type="password" id="acc-input-pin" class="form-input" inputmode="numeric" maxlength="6" placeholder="Ej: 2468" autocomplete="new-password" style="letter-spacing:0.2em; font-weight:800;">
+                </div>
               </div>
+
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="acc-input-doc" class="form-label">Cédula / RIF:</label>
+                  <input type="text" id="acc-input-doc" class="form-input" placeholder="V-28123456">
+                </div>
+                <div class="form-group">
+                  <label for="acc-input-salon" class="form-label">Salón o Estudio de Uñas:</label>
+                  <input type="text" id="acc-input-salon" class="form-input" placeholder="Ej: Glow Nails Studio">
+                </div>
+              </div>
+
               <div class="form-group">
                 <label for="acc-input-instagram" class="form-label">Instagram (@usuario):</label>
                 <input type="text" id="acc-input-instagram" class="form-input" placeholder="@glownails">
               </div>
-            </div>
 
-            <div class="form-group">
-              <label for="acc-input-address" class="form-label">Dirección Habitual de Entrega / Despacho: *</label>
-              <input type="text" id="acc-input-address" class="form-input"
-                placeholder="Ej: Sector La Lago, Av. 3C con Calle 72, Edif. Paraíso" required>
-            </div>
-
-            <!-- UBICACIÓN GPS PREDETERMINADA -->
-            <div class="form-group"
-              style="background:var(--bg-subtle); padding:12px; border-radius:var(--radius-md); border:1px solid var(--border-rose);">
-              <label class="form-label"
-                style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <span>📍 Ubicación GPS Frecuente (Coordenadas / Maps):</span>
-                <span id="acc-gps-status" style="font-size:0.75rem; color:var(--ty-primary); font-weight:700;">Sin
-                  fijar</span>
-              </label>
-              <div style="display:flex; gap:8px;">
-                <input type="text" id="acc-input-gps" class="form-input"
-                  placeholder="Lat, Lng o Enlace de Google Maps..." style="font-size:0.82rem;">
-                <button type="button" class="btn-secondary" id="btn-acc-detect-gps"
-                  style="white-space:nowrap; padding:6px 12px; font-size:0.8rem;">
-                  📡 Fijar GPS Actual
-                </button>
+              <div class="form-group">
+                <label for="acc-input-address" class="form-label">Dirección Habitual de Entrega / Despacho: *</label>
+                <input type="text" id="acc-input-address" class="form-input"
+                  placeholder="Ej: Sector La Lago, Av. 3C con Calle 72, Edif. Paraíso" required>
               </div>
-              <p style="font-size:0.73rem; color:var(--text-muted); margin-top:5px; margin-bottom:0;">
-                Tus pedidos calcularán el delivery automáticamente con esta ubicación predeterminada sin tener que
-                volver a medir.
-              </p>
-            </div>
 
-            <button type="submit" class="btn-primary-payment" id="btn-save-account-profile">
-              💾 Guardar Mi Perfil en la App
-            </button>
-          </form>
+              <!-- UBICACIÓN GPS PREDETERMINADA -->
+              <div class="form-group"
+                style="background:var(--bg-subtle); padding:12px; border-radius:var(--radius-md); border:1px solid var(--border-rose);">
+                <label class="form-label"
+                  style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <span>📍 Ubicación GPS Frecuente (Coordenadas / Maps):</span>
+                  <span id="acc-gps-status" style="font-size:0.75rem; color:var(--ty-primary); font-weight:700;">Sin fijar</span>
+                </label>
+                <div style="display:flex; gap:8px;">
+                  <input type="text" id="acc-input-gps" class="form-input"
+                    placeholder="Lat, Lng o Enlace de Google Maps..." style="font-size:0.82rem;">
+                  <button type="button" class="btn-secondary" id="btn-acc-detect-gps"
+                    style="white-space:nowrap; padding:6px 12px; font-size:0.8rem;">
+                    📡 Fijar GPS Actual
+                  </button>
+                </div>
+                <p style="font-size:0.73rem; color:var(--text-muted); margin-top:5px; margin-bottom:0;">
+                  Tus pedidos calcularán el delivery automáticamente con esta ubicación predeterminada sin tener que volver a medir.
+                </p>
+              </div>
+
+              <button type="submit" class="btn-primary-payment" id="btn-save-account-profile">
+                💾 Guardar Cuenta e Iniciar Sesión
+              </button>
+            </form>
+          </div>
+
+          <div class="learning-guide-banner" id="btn-help-guide-banner"
+            style="background:linear-gradient(135deg, rgba(112, 26, 73, 0.08), rgba(212, 143, 160, 0.16)); border:1px solid var(--ty-rose-gold); border-radius:var(--radius-md); padding:10px 14px; margin-top:14px; cursor:pointer; display:flex; align-items:center; justify-content:space-between;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:1.35rem;">🎓</span>
+              <div>
+                <strong style="font-size:0.84rem; color:var(--ty-primary);">¿Cómo usar la App y el Club?</strong>
+                <p style="font-size:0.74rem; color:var(--text-secondary); margin:0;">Toca aquí para ver la guía interactiva paso a paso.</p>
+              </div>
+            </div>
+            <span style="font-weight:700; color:var(--ty-rose-gold); font-size:0.82rem;">Ver Guía →</span>
+          </div>
         </div>
 
-        <!-- VISTA: PERFIL ACTIVO (SI YA TIENE CUENTA) -->
+        <!-- VISTA: PERFIL ACTIVO (SESIÓN PERSISTENTE INICIADA) -->
         <div id="account-view-profile" style="display:none;">
+          <div class="client-session-status-pill" id="prof-session-pill">
+            <span class="client-online-dot"></span>
+            <span>Sesión activa persistente · Tus datos se completan solos al comprar</span>
+          </div>
+
           <div class="profile-card-active">
-            <div class="profile-avatar">✨</div>
+            <div class="profile-avatar" id="prof-avatar-initials">✨</div>
             <div class="profile-info">
               <h4 id="prof-display-name">Andrea González</h4>
               <span class="vip-badge" id="prof-display-level">🌟 Manicurista VIP Yolo</span>
               <p id="prof-display-salon">Salón: Glow Nails Studio • @glownails</p>
               <p id="prof-display-phone">RIF: J-503390468 | WhatsApp: 0414-6553430</p>
               <p id="prof-display-address">Dirección: Maracaibo</p>
-              <p id="prof-display-gps" style="font-size:0.76rem; color:var(--ty-primary); font-weight:700;">📍 GPS
-                Guardado: Frecuente</p>
+              <p id="prof-display-gps" style="font-size:0.76rem; color:var(--ty-primary); font-weight:700;">📍 GPS Guardado: Frecuente</p>
+            </div>
+          </div>
+
+          <div class="vip-progress-card" id="prof-vip-progress-box">
+            <div style="display:flex; justify-content:space-between; font-size:0.76rem; font-weight:700; color:var(--ty-primary-dark); margin-bottom:5px;">
+              <span id="prof-vip-progress-label">Progreso Club VIP (10% desc.)</span>
+              <span id="prof-vip-progress-count">0 / 5 pedidos</span>
+            </div>
+            <div class="vip-progress-track">
+              <div class="vip-progress-fill" id="prof-vip-progress-bar" style="width:0%;"></div>
             </div>
           </div>
 
           <div class="account-actions-row">
-            <button type="button" class="btn-secondary" id="btn-edit-profile">✏️ Editar Mis Datos</button>
+            <button type="button" class="btn-secondary" id="btn-edit-profile">✏️ Editar Mis Datos / PIN</button>
             <button type="button" class="btn-ghost" id="btn-logout-account">🚪 Cerrar Sesión</button>
           </div>
 
           <div class="history-orders-box">
-            <h5 class="history-heading">🧾 Mis Notas de Entrega & Pedidos:</h5>
+            <h5 class="history-heading">🧾 Mis Notas de Entrega &amp; Pedidos:</h5>
             <div id="account-orders-history-list" class="orders-history-list">
               <!-- Renderizado dinámico -->
             </div>
@@ -1570,7 +1622,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261218_v29"></script>
+  <script src="app.js?v=20261218_v30"></script>
 </body>
 
 </html>
