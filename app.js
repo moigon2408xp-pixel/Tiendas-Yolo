@@ -1750,7 +1750,11 @@
 
     if (thumbsEl) {
       thumbsEl.querySelectorAll('.plb-thumb-btn').forEach((btn, bIdx) => {
-        btn.classList.toggle('active', bIdx === idx);
+        const isActive = bIdx === idx;
+        btn.classList.toggle('active', isActive);
+        if (isActive && typeof btn.scrollIntoView === 'function') {
+          btn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+        }
       });
     }
 
