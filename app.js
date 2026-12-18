@@ -12,6 +12,7 @@
 
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PROFILE_STORAGE_KEY = 'TY_CLIENT_PROFILE_V1';
+  const CLIENT_SESSION_KEY = 'TY_CLIENT_SESSION_V1';
   const EDITS_STORAGE_KEY = 'TY_LANDING_EDITS_V1';
   const DEFAULT_USER_PINS = { carlos: '1234', iyasely: '1234', moises: '2026' };
 
@@ -909,14 +910,15 @@
       state.cart = [];
     }
 
-    // Cargar perfil de clienta frecuente
+    // Cargar perfil de clienta frecuente (persistencia localStorage + sessionStorage)
     try {
-      const prof = localStorage.getItem(PROFILE_STORAGE_KEY);
+      const prof = localStorage.getItem(PROFILE_STORAGE_KEY) || sessionStorage.getItem(PROFILE_STORAGE_KEY);
       if (prof) state.clientProfile = JSON.parse(prof);
     } catch (e) { }
 
     updateRateDisplay();
     updateClientStatusBadge();
+    autoPrefillCartFromProfile();
     loadEditsFromStorage();
     fetchLiveBcvRate();
     syncCatalogFromCloud();
@@ -1191,18 +1193,196 @@
     return candidate;
   }
 
+  function normalizeClientPhoneDigits(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (digits.length > 10 && digits.startsWith('58')) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+    return digits;
+  }
+
+  function hashClientPin(phone, rawPin) {
+    const normPhone = normalizeClientPhoneDigits(phone);
+    const cleanPin = String(rawPin || '').trim();
+    return 'csha256:' + sha256Hex(`TY_YOLO_CLIENT_V30:${normPhone}:${cleanPin}`);
+  }
+
+  function openClientIdb() {
+    return new Promise((resolve) => {
+      try {
+        if (typeof indexedDB === 'undefined') { resolve(null); return; }
+        const req = indexedDB.open('TiendasYoloClientDB', 1);
+        req.onupgradeneeded = (ev) => {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains('session')) {
+            db.createObjectStore('session', { keyPath: 'k' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function saveClientSessionDurable(profile, keepSignedIn = true) {
+    const payload = Object.assign({}, profile, {
+      keepSignedIn: keepSignedIn !== false,
+      lastLoginAt: new Date().toISOString()
+    });
+    state.clientProfile = payload;
+    try {
+      const json = JSON.stringify(payload);
+      if (keepSignedIn !== false) {
+        localStorage.setItem(PROFILE_STORAGE_KEY, json);
+        localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify({
+          phone: payload.phone || '',
+          pinHash: payload.pinHash || '',
+          keepSignedIn: true,
+          savedAt: payload.lastLoginAt
+        }));
+        sessionStorage.removeItem(PROFILE_STORAGE_KEY);
+      } else {
+        sessionStorage.setItem(PROFILE_STORAGE_KEY, json);
+        localStorage.removeItem(PROFILE_STORAGE_KEY);
+        localStorage.removeItem(CLIENT_SESSION_KEY);
+      }
+    } catch (e) {}
+
+    // Espejo en IndexedDB en segundo plano (nunca bloquea la UI ni falla en file://)
+    openClientIdb().then(db => {
+      if (!db) return;
+      try {
+        const tx = db.transaction('session', 'readwrite');
+        const store = tx.objectStore('session');
+        if (keepSignedIn !== false) store.put({ k: 'active_profile', v: payload });
+        else store.delete('active_profile');
+      } catch (e) {}
+    }).catch(() => {});
+  }
+
+  function clearClientSessionDurable() {
+    state.clientProfile = null;
+    state.clientCloudOrders = [];
+    try {
+      localStorage.removeItem(PROFILE_STORAGE_KEY);
+      localStorage.removeItem(CLIENT_SESSION_KEY);
+      sessionStorage.removeItem(PROFILE_STORAGE_KEY);
+    } catch (e) {}
+    openClientIdb().then(db => {
+      if (!db) return;
+      try {
+        const tx = db.transaction('session', 'readwrite');
+        tx.objectStore('session').delete('active_profile');
+      } catch (e) {}
+    }).catch(() => {});
+  }
+
+  async function restoreClientSessionFromDurableStorage() {
+    if (!state.clientProfile) {
+      try {
+        const db = await openClientIdb();
+        if (db) {
+          const rec = await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('session', 'readonly');
+              const req = tx.objectStore('session').get('active_profile');
+              req.onsuccess = () => resolve(req.result || null);
+              req.onerror = () => resolve(null);
+            } catch (e) { resolve(null); }
+          });
+          if (rec && rec.v && rec.v.name) {
+            state.clientProfile = rec.v;
+            try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(rec.v)); } catch (e) {}
+            updateClientStatusBadge();
+            autoPrefillCartFromProfile();
+          }
+        }
+      } catch (e) {}
+    }
+
+    // Sincronización silenciosa en la nube para mantener pedidos y nivel VIP al día
+    if (state.clientProfile && state.clientProfile.phone) {
+      syncClientSessionFromCloudSilent();
+    }
+  }
+
+  async function syncClientSessionFromCloudSilent() {
+    if (!state.clientProfile || !state.clientProfile.phone) return;
+    try {
+      const res = await callCloudApi('client_session_sync', {
+        phone: state.clientProfile.phone,
+        pinHash: state.clientProfile.pinHash || ''
+      }, 'POST');
+      if (res && res.success && res.data && res.data.authenticated && res.data.client) {
+        const merged = Object.assign({}, state.clientProfile, res.data.client, {
+          pinHash: state.clientProfile.pinHash || ''
+        });
+        await saveClientSessionDurable(merged, state.clientProfile.keepSignedIn !== false);
+        if (Array.isArray(res.data.orders)) {
+          state.clientCloudOrders = res.data.orders;
+        }
+        updateClientStatusBadge();
+        autoPrefillCartFromProfile();
+        updateCartUI();
+      }
+    } catch (e) {}
+  }
+
+  function autoPrefillCartFromProfile(force = false) {
+    if (!state.clientProfile || !state.clientProfile.name) return;
+    const setIf = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && val && (force || !String(el.value || '').trim())) {
+        el.value = val;
+      }
+    };
+    setIf('cart-client-name', state.clientProfile.name);
+    setIf('cart-client-phone', state.clientProfile.phone);
+    setIf('cart-client-salon', state.clientProfile.salon);
+    setIf('cart-client-delivery-address', state.clientProfile.address);
+    setIf('cart-delivery-address', state.clientProfile.address);
+    if (state.clientProfile.gpsCoords) {
+      const coordsInput = document.getElementById('cart-delivery-coords');
+      if (coordsInput && (force || !String(coordsInput.value || '').trim())) {
+        coordsInput.value = state.clientProfile.gpsCoords;
+        if (typeof window.updateDeliveryDistanceCalc === 'function') {
+          window.updateDeliveryDistanceCalc();
+        } else if (typeof updateDeliveryDistanceCalc === 'function') {
+          updateDeliveryDistanceCalc();
+        }
+      }
+    }
+  }
+
   function updateClientStatusBadge() {
     const badge = document.getElementById('header-user-status');
+    const accBtn = document.getElementById('btn-open-account');
+    const mAccBtn = document.getElementById('btn-m-account');
     const autofillBtn = document.getElementById('btn-cart-autofill');
-    if (!badge) return;
+    const guestBanner = document.getElementById('cart-guest-login-banner');
 
     if (state.clientProfile && state.clientProfile.name) {
-      const firstName = state.clientProfile.name.split(' ')[0];
-      badge.textContent = `👋 ${firstName}`;
+      const firstName = state.clientProfile.name.trim().split(/\s+/)[0];
+      if (badge) badge.textContent = `🟢 ${firstName}`;
+      if (accBtn) accBtn.classList.add('is-logged-in');
+      if (mAccBtn) {
+        mAccBtn.classList.add('is-logged-in');
+        const lbl = mAccBtn.querySelector('.m-nav-label');
+        if (lbl) lbl.textContent = firstName.slice(0, 10);
+      }
       if (autofillBtn) autofillBtn.style.display = 'inline-block';
+      if (guestBanner) guestBanner.style.display = 'none';
     } else {
-      badge.textContent = 'Mi Cuenta';
+      if (badge) badge.textContent = 'Entrar';
+      if (accBtn) accBtn.classList.remove('is-logged-in');
+      if (mAccBtn) {
+        mAccBtn.classList.remove('is-logged-in');
+        const lbl = mAccBtn.querySelector('.m-nav-label');
+        if (lbl) lbl.textContent = 'Mi Cuenta';
+      }
       if (autofillBtn) autofillBtn.style.display = 'none';
+      if (guestBanner) guestBanner.style.display = 'flex';
     }
   }
 
@@ -2495,10 +2675,10 @@
     const vPrev = document.getElementById('pay-voucher-preview-box');
     if (vPrev) vPrev.style.display = 'none';
 
-    // Si tiene perfil de clienta, registrar en su historial
+    // Si tiene perfil de clienta, registrar en su historial y guardar de forma duradera
     if (state.clientProfile) {
       state.clientProfile.ordersCount = (state.clientProfile.ordersCount || 0) + 1;
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(state.clientProfile));
+      saveClientSessionDurable(state.clientProfile, state.clientProfile.keepSignedIn !== false);
     }
 
     // Registrar o actualizar clienta en el CRM de Tiendas Yolo para coordinar por WhatsApp
@@ -2987,17 +3167,60 @@
     }
   }
 
-  function openClientAccountModal() {
+  function switchClientAuthTab(tabName = 'login', isEditProfile = false) {
+    const loginPanel = document.getElementById('account-panel-login');
+    const regPanel = document.getElementById('account-panel-register');
+    const tabLogin = document.getElementById('btn-auth-tab-login');
+    const tabReg = document.getElementById('btn-auth-tab-register');
+    const tabsWrap = document.getElementById('client-auth-tabs');
+    const pinInput = document.getElementById('acc-input-pin');
+    const pinLbl = document.getElementById('acc-pin-label');
+    const saveBtn = document.getElementById('btn-save-account-profile');
+    const introCard = document.getElementById('register-intro-card');
+
+    const isReg = tabName === 'register';
+    if (loginPanel) loginPanel.style.display = isReg ? 'none' : 'block';
+    if (regPanel) regPanel.style.display = isReg ? 'block' : 'none';
+    if (tabLogin) tabLogin.classList.toggle('active', !isReg);
+    if (tabReg) tabReg.classList.toggle('active', isReg);
+    if (tabsWrap) tabsWrap.style.display = isEditProfile ? 'none' : 'grid';
+
+    if (pinInput) {
+      pinInput.required = !isEditProfile;
+      pinInput.value = '';
+      pinInput.placeholder = isEditProfile ? 'Dejar vacío para mantener PIN' : 'Ej: 2468';
+    }
+    if (pinLbl) {
+      pinLbl.textContent = isEditProfile ? 'Cambiar PIN (opcional):' : 'PIN Personal (4 dígitos): *';
+    }
+    if (saveBtn) {
+      saveBtn.textContent = isEditProfile ? '💾 Actualizar Mis Datos' : '💾 Guardar Cuenta e Iniciar Sesión';
+    }
+    if (introCard) {
+      introCard.style.display = isEditProfile ? 'none' : 'block';
+    }
+  }
+
+  function openClientAccountModal(preferredTab = 'login') {
     const modal = document.getElementById('modal-client-account');
     const formView = document.getElementById('account-view-form');
     const profView = document.getElementById('account-view-profile');
     if (!modal) return;
 
+    const fb = document.getElementById('lookup-phone-feedback');
+    if (fb) fb.style.display = 'none';
+
     if (state.clientProfile && state.clientProfile.name) {
       formView.style.display = 'none';
       profView.style.display = 'block';
 
+      const initials = state.clientProfile.name.trim().split(/\s+/).slice(0, 2).map(w => (w[0] || '').toUpperCase()).join('') || '✨';
+      const avatarEl = document.getElementById('prof-avatar-initials');
+      if (avatarEl) avatarEl.textContent = initials;
+
       document.getElementById('prof-display-name').textContent = state.clientProfile.name;
+      const lvlEl = document.getElementById('prof-display-level');
+      if (lvlEl) lvlEl.textContent = state.clientProfile.level || '🌟 Manicurista Yolo';
       const salonText = state.clientProfile.salon ? `Salón: ${state.clientProfile.salon}` : 'Particular';
       const igText = state.clientProfile.instagram ? ` • ${formatInstagramValue(state.clientProfile.instagram)}` : '';
       document.getElementById('prof-display-salon').textContent = `${salonText}${igText}`;
@@ -3011,121 +3234,177 @@
           profGps.textContent = `📍 GPS Guardado: ${state.clientProfile.gpsCoords}`;
           profGps.style.display = 'block';
         } else {
-          profGps.textContent = '📍 GPS Guardado: Sin fijar';
+          profGps.textContent = '📍 GPS Guardado: Sin fijar (edita tu perfil para guardarlo)';
         }
       }
 
-      // Historial de órdenes de esta clienta
-      const historyList = document.getElementById('account-orders-history-list');
-      const myOrders = state.orders.filter(o => o.clientPhone === state.clientProfile.phone || o.clientName === state.clientProfile.name);
+      // Barra de progreso Club VIP
+      const vipMin = Number((state.config && state.config.vipMinOrders) || 5);
+      const vipPctDisc = Number((state.config && state.config.vipDiscountPercent) || 10);
+      const myCount = Number(state.clientProfile.ordersCount || 0);
+      const pct = Math.min(100, Math.round((myCount / Math.max(1, vipMin)) * 100));
+      const vipLbl = document.getElementById('prof-vip-progress-label');
+      const vipCnt = document.getElementById('prof-vip-progress-count');
+      const vipBar = document.getElementById('prof-vip-progress-bar');
+      if (vipLbl) {
+        vipLbl.textContent = myCount >= vipMin
+          ? `🎉 ¡Nivel VIP Desbloqueado! (${vipPctDisc}% desc. automático)`
+          : `Progreso Club VIP (${vipPctDisc}% desc. al llegar a ${vipMin} pedidos)`;
+      }
+      if (vipCnt) vipCnt.textContent = `${myCount} / ${vipMin} pedidos`;
+      if (vipBar) vipBar.style.width = `${pct}%`;
 
-      if (myOrders.length === 0) {
+      // Historial combinado (local + sincronizado de la nube)
+      const historyList = document.getElementById('account-orders-history-list');
+      const myDigits = normalizeClientPhoneDigits(state.clientProfile.phone);
+      const localOrders = (state.orders || []).filter(o =>
+        normalizeClientPhoneDigits(o.clientPhone) === myDigits || o.clientName === state.clientProfile.name
+      );
+      const cloudOrders = Array.isArray(state.clientCloudOrders) ? state.clientCloudOrders : [];
+      const orderMap = new Map();
+      localOrders.forEach(o => orderMap.set(o.id, Object.assign({ hasLocalTicket: true }, o)));
+      cloudOrders.forEach(co => {
+        if (!orderMap.has(co.id)) orderMap.set(co.id, Object.assign({ hasLocalTicket: false }, co));
+      });
+      const mergedOrders = Array.from(orderMap.values());
+
+      if (mergedOrders.length === 0) {
         historyList.innerHTML = `<p style="color:var(--text-muted); font-size:0.8rem;">Aún no tienes notas de entrega registradas.</p>`;
       } else {
-        historyList.innerHTML = myOrders.map(o => `
+        historyList.innerHTML = mergedOrders.map(o => `
           <div class="order-history-card">
             <div class="history-card-info">
-              <strong>${o.id} • $${o.totalUSD.toFixed(2)}</strong>
-              <span>${o.date} • ${o.paymentMethod}</span>
+              <strong>${escapeHtmlInline(o.id)} • $${Number(o.totalUSD || 0).toFixed(2)}</strong>
+              <span>${escapeHtmlInline(o.date || '')} • ${escapeHtmlInline(o.paymentMethod || '')}${o.estado ? ' · ' + escapeHtmlInline(o.estado) : ''}</span>
             </div>
-            <button class="btn-history-view" onclick="window.YoloApp.viewPastTicket('${o.id}')">Ver Ticket</button>
+            ${o.hasLocalTicket
+              ? `<button class="btn-history-view" onclick="window.YoloApp.viewPastTicket('${escapeHtmlInline(o.id)}')">Ver Ticket</button>`
+              : `<span style="font-size:0.72rem; font-weight:700; color:var(--ty-primary-dark); background:var(--bg-subtle); padding:4px 9px; border-radius:999px;">☁️ Nube</span>`}
           </div>
         `).join('');
       }
     } else {
       formView.style.display = 'block';
       profView.style.display = 'none';
-      if (state.clientProfile) {
-        if (document.getElementById('acc-input-name')) document.getElementById('acc-input-name').value = state.clientProfile.name || '';
-        if (document.getElementById('acc-input-phone')) document.getElementById('acc-input-phone').value = state.clientProfile.phone || '';
-        if (document.getElementById('acc-input-doc')) document.getElementById('acc-input-doc').value = formatCedulaValue(state.clientProfile.doc || '');
-        if (document.getElementById('acc-input-salon')) document.getElementById('acc-input-salon').value = state.clientProfile.salon || '';
-        if (document.getElementById('acc-input-instagram')) document.getElementById('acc-input-instagram').value = formatInstagramValue(state.clientProfile.instagram || '');
-        if (document.getElementById('acc-input-address')) document.getElementById('acc-input-address').value = state.clientProfile.address || '';
-        if (document.getElementById('acc-input-gps')) document.getElementById('acc-input-gps').value = state.clientProfile.gpsCoords || '';
-        const statusGps = document.getElementById('acc-gps-status');
-        if (statusGps) statusGps.textContent = state.clientProfile.gpsCoords ? "✅ Fijado" : "Sin fijar";
-      }
+      const targetTab = (typeof preferredTab === 'string' && preferredTab === 'register') ? 'register' : 'login';
+      switchClientAuthTab(targetTab, false);
     }
 
     modal.style.display = 'flex';
   }
 
-  // Búsqueda y autenticación automática de clienta por número de WhatsApp (Audio 1)
-  function lookupClientByPhone(phoneQuery) {
+  // Inicio de sesión persistente de clienta (WhatsApp + PIN personal en la nube con respaldo local)
+  async function handleClientLoginSubmit(e) {
+    e.preventDefault();
+    const phoneInput = document.getElementById('login-phone-input');
+    const pinInput = document.getElementById('login-pin-input');
+    const keepBox = document.getElementById('login-keep-session');
+    const submitBtn = document.getElementById('btn-submit-client-login');
     const feedbackEl = document.getElementById('lookup-phone-feedback');
-    const cleanQuery = (phoneQuery || '').replace(/\D/g, '');
-    if (!cleanQuery || cleanQuery.length < 7) {
-      if (feedbackEl) {
-        feedbackEl.style.display = 'block';
-        feedbackEl.className = 'auth-phone-feedback error';
-        feedbackEl.textContent = '❌ Por favor ingresa al menos 7 dígitos de tu número de teléfono.';
-      }
+
+    const rawPhone = phoneInput ? phoneInput.value.trim() : '';
+    const rawPin = pinInput ? pinInput.value.trim() : '';
+    const keepSignedIn = keepBox ? keepBox.checked : true;
+    const cleanDigits = normalizeClientPhoneDigits(rawPhone);
+
+    const showFeedback = (isOk, htmlMsg) => {
+      if (!feedbackEl) return;
+      feedbackEl.style.display = 'block';
+      feedbackEl.className = `auth-phone-feedback ${isOk ? 'success' : 'error'}`;
+      feedbackEl.innerHTML = htmlMsg;
+    };
+
+    if (!cleanDigits || cleanDigits.length < 7) {
+      showFeedback(false, '❌ Ingresa un número de WhatsApp válido (al menos 7 dígitos).');
+      return;
+    }
+    if (!rawPin || rawPin.length < 4) {
+      showFeedback(false, '❌ Ingresa tu PIN personal de al menos 4 dígitos.');
       return;
     }
 
-    let clients = [];
+    const pinHash = hashClientPin(rawPhone, rawPin);
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '⏳ Verificando tu cuenta...'; }
+
     try {
-      const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      clients = stored.clients || [];
-    } catch(e) {}
-    if (state.clients && state.clients.length > 0) {
-      clients = state.clients;
-    }
-
-    const found = clients.find(c => {
-      const cPhone = (c.telefono || '').replace(/\D/g, '');
-      return cPhone && (cPhone.includes(cleanQuery) || cleanQuery.includes(cPhone));
-    });
-
-    if (found) {
-      if (document.getElementById('acc-input-name')) document.getElementById('acc-input-name').value = found.nombre || '';
-      if (document.getElementById('acc-input-phone')) document.getElementById('acc-input-phone').value = found.telefono || phoneQuery;
-      if (document.getElementById('acc-input-doc')) document.getElementById('acc-input-doc').value = formatCedulaValue(found.cedula || '');
-      if (document.getElementById('acc-input-salon')) document.getElementById('acc-input-salon').value = found.salonNegocio || '';
-      if (document.getElementById('acc-input-address')) document.getElementById('acc-input-address').value = found.zonaMaracaibo || '';
-      if (document.getElementById('acc-input-instagram')) document.getElementById('acc-input-instagram').value = formatInstagramValue(found.instagram || '');
-
-      state.clientProfile = {
-        name: found.nombre || 'Clienta Manicurista',
-        phone: found.telefono || phoneQuery,
-        salon: found.salonNegocio || 'Estudio de Uñas',
-        address: found.zonaMaracaibo || 'Maracaibo',
-        instagram: formatInstagramValue(found.instagram || ''),
-        doc: formatCedulaValue(found.cedula || ''),
-        level: found.nivelFidelidad || '🌟 Manicurista VIP Yolo',
-        ordersCount: found.totalPedidos || 1,
-        totalCompradoUSD: found.totalCompradoUSD || 0
-      };
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(state.clientProfile));
-      updateClientStatusBadge();
-
-      if (feedbackEl) {
-        feedbackEl.style.display = 'block';
-        feedbackEl.className = 'auth-phone-feedback success';
-        feedbackEl.innerHTML = `✨ ¡Bienvenida de nuevo, <strong>${found.nombre}</strong>! Encontramos tu cuenta con <strong>${found.totalPedidos || 1}</strong> compras registradas. Tus datos se han sincronizado con éxito.`;
+      // 1. Validar en la nube (Google Sheets v2.3)
+      const cloudRes = await callCloudApi('client_login', { phone: rawPhone, pinHash }, 'POST');
+      if (cloudRes && cloudRes.success && cloudRes.data) {
+        if (cloudRes.data.authenticated && cloudRes.data.client) {
+          const profile = Object.assign({}, cloudRes.data.client, { pinHash });
+          if (Array.isArray(cloudRes.data.orders)) state.clientCloudOrders = cloudRes.data.orders;
+          await saveClientSessionDurable(profile, keepSignedIn);
+          updateClientStatusBadge();
+          autoPrefillCartFromProfile(true);
+          updateCartUI();
+          showFeedback(true, cloudRes.data.claimed
+            ? `✨ ¡Cuenta activada, <strong>${escapeHtmlInline(profile.name)}</strong>! Tu PIN quedó guardado para futuros ingresos.`
+            : `✨ ¡Bienvenida de nuevo, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión persistente iniciada.`);
+          showToast(`🌸 ¡Bienvenida, ${profile.name}! Tus datos y GPS están listos.`, 'success');
+          setTimeout(() => openClientAccountModal(), 700);
+          return;
+        }
+        if (cloudRes.data.found && !cloudRes.data.authenticated) {
+          showFeedback(false, `❌ ${escapeHtmlInline(cloudRes.data.error || 'PIN incorrecto para este número.')}`);
+          return;
+        }
       }
-      showToast(`✨ ¡Bienvenida, ${found.nombre}! Perfil cargado.`, "success");
 
-      setTimeout(() => {
-        openClientAccountModal();
-      }, 1600);
-    } else {
-      if (feedbackEl) {
-        feedbackEl.style.display = 'block';
-        feedbackEl.className = 'auth-phone-feedback error';
-        feedbackEl.innerHTML = `ℹ️ No encontramos compras previas con este número. ¡Puedes completar tus datos en el formulario abajo para registrar tu cuenta y comenzar a acumular beneficios!`;
+      // 2. Respaldo local (si está offline o Code.gs aún está en v2.2)
+      let localClients = [];
+      try {
+        const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        localClients = stored.clients || [];
+      } catch (err) {}
+      if (state.clients && state.clients.length > 0) localClients = state.clients;
+
+      const localFound = localClients.find(c => normalizeClientPhoneDigits(c.telefono || '') === cleanDigits);
+      if (localFound) {
+        if (localFound.pinHash && localFound.pinHash !== pinHash) {
+          showFeedback(false, '❌ PIN incorrecto para este número de WhatsApp.');
+          return;
+        }
+        localFound.pinHash = localFound.pinHash || pinHash;
+        const profile = {
+          id: localFound.id || '',
+          name: localFound.nombre || 'Clienta Manicurista',
+          phone: localFound.telefono || rawPhone,
+          doc: formatCedulaValue(localFound.cedula || ''),
+          salon: localFound.salonNegocio || '',
+          instagram: formatInstagramValue(localFound.instagram || ''),
+          address: localFound.zonaMaracaibo || 'Maracaibo',
+          gpsCoords: localFound.gpsCoords || '',
+          level: localFound.nivelFidelidad || '🌟 Manicurista Yolo',
+          ordersCount: Number(localFound.totalPedidos || 0),
+          totalCompradoUSD: Number(localFound.totalCompradoUSD || 0),
+          pinHash
+        };
+        await saveClientSessionDurable(profile, keepSignedIn);
+        saveClientToCrm(profile);
+        updateClientStatusBadge();
+        autoPrefillCartFromProfile(true);
+        updateCartUI();
+        showFeedback(true, `✨ ¡Bienvenida, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión iniciada en este dispositivo.`);
+        showToast(`🌸 ¡Bienvenida, ${profile.name}!`, 'success');
+        setTimeout(() => openClientAccountModal(), 700);
+        return;
       }
-      if (document.getElementById('acc-input-phone')) {
-        document.getElementById('acc-input-phone').value = phoneQuery;
-      }
+
+      // 3. No existe cuenta todavía -> facilitar registro con teléfono ya prellenado
+      showFeedback(false, 'ℹ️ No encontramos una cuenta registrada con este WhatsApp. Toca <strong>✨ Crear Cuenta</strong> arriba para registrarte en 20 segundos.');
+      const regPhone = document.getElementById('acc-input-phone');
+      if (regPhone) regPhone.value = rawPhone;
+    } finally {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🔓 Iniciar Sesión en mi Cuenta'; }
     }
   }
 
-  function handleProfileSubmit(e) {
+  async function handleProfileSubmit(e) {
     e.preventDefault();
+    const isEditing = !!(state.clientProfile && state.clientProfile.name);
     const name = document.getElementById('acc-input-name').value.trim();
     const phone = document.getElementById('acc-input-phone').value.trim();
+    const rawPin = document.getElementById('acc-input-pin') ? document.getElementById('acc-input-pin').value.trim() : '';
     let doc = document.getElementById('acc-input-doc').value.trim();
     if (doc) {
       doc = formatCedulaValue(doc);
@@ -3140,33 +3419,92 @@
     const address = document.getElementById('acc-input-address').value.trim();
     const gpsCoords = document.getElementById('acc-input-gps') ? document.getElementById('acc-input-gps').value.trim() : '';
 
-    state.clientProfile = {
-      name, phone, doc, salon, instagram, address, gpsCoords,
-      level: '🌟 Manicurista VIP Yolo',
-      ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 0
-    };
+    if (!isEditing && rawPin.length < 4) {
+      showToast('⚠️ Crea un PIN personal de al menos 4 dígitos para proteger tu cuenta.', 'warning');
+      const pEl = document.getElementById('acc-input-pin');
+      if (pEl) pEl.focus();
+      return;
+    }
+    if (isEditing && rawPin.length > 0 && rawPin.length < 4) {
+      showToast('⚠️ El nuevo PIN debe tener al menos 4 dígitos.', 'warning');
+      return;
+    }
 
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(state.clientProfile));
-    saveClientToCrm(state.clientProfile);
-    updateClientStatusBadge();
-    openClientAccountModal();
-    showToast("🌸 ¡Bienvenida al Club Manicurista Tiendas Yolo!", "success");
+    const prevPinHash = (state.clientProfile && state.clientProfile.pinHash) || '';
+    const nextPinHash = rawPin ? hashClientPin(phone, rawPin) : prevPinHash;
+    const submitBtn = document.getElementById('btn-save-account-profile');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '☁️ Guardando tu cuenta...'; }
+
+    try {
+      const profile = {
+        id: (state.clientProfile && state.clientProfile.id) || '',
+        name, phone, doc, salon, instagram, address, gpsCoords,
+        level: (state.clientProfile && state.clientProfile.level) || '🌟 Manicurista Yolo',
+        ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 0,
+        totalCompradoUSD: (state.clientProfile && state.clientProfile.totalCompradoUSD) || 0,
+        pinHash: nextPinHash
+      };
+
+      // Intentar registro/actualización en nube (Code.gs v2.3)
+      const cloudRes = await callCloudApi('client_register', {
+        mode: isEditing ? 'update' : 'register',
+        nombre: name,
+        telefono: phone,
+        cedula: doc,
+        salonNegocio: salon,
+        instagram,
+        zonaMaracaibo: address,
+        gpsCoords,
+        pinHash: nextPinHash,
+        prevPinHash
+      }, 'POST');
+
+      if (cloudRes && cloudRes.success && cloudRes.data) {
+        if (cloudRes.data.ok === false && cloudRes.data.exists) {
+          showToast('⚠️ Ya existe una cuenta con ese WhatsApp. Inicia sesión con tu PIN.', 'warning');
+          switchClientAuthTab('login', false);
+          const lp = document.getElementById('login-phone-input');
+          if (lp) lp.value = phone;
+          return;
+        }
+        if (cloudRes.data.ok && cloudRes.data.client) {
+          Object.assign(profile, cloudRes.data.client, { pinHash: nextPinHash });
+          if (Array.isArray(cloudRes.data.orders)) state.clientCloudOrders = cloudRes.data.orders;
+        }
+      } else {
+        // Respaldo retrocompatible para Code.gs v2.2
+        saveClientToCrm(profile);
+      }
+
+      await saveClientSessionDurable(profile, true);
+      saveClientToCrm(profile, true);
+      updateClientStatusBadge();
+      autoPrefillCartFromProfile(true);
+      updateCartUI();
+      openClientAccountModal();
+      showToast(isEditing ? '✅ ¡Datos actualizados y sincronizados!' : '🌸 ¡Cuenta creada! Tu sesión quedará guardada en la App.', 'success');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = isEditing ? '💾 Actualizar Mis Datos' : '💾 Guardar Cuenta e Iniciar Sesión';
+      }
+    }
   }
 
   // Guardar y sincronizar clientas automáticamente con el CRM de Tiendas Yolo
-  function saveClientToCrm(profile) {
+  function saveClientToCrm(profile, localOnly = false) {
     if (!profile || !profile.phone) return;
     try {
       const existingData = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
       const clients = existingData.clients || [];
-      const cleanPhone = (profile.phone || '').replace(/\D/g, '');
+      const cleanPhone = normalizeClientPhoneDigits(profile.phone || '');
       const idx = clients.findIndex(c => {
-        const cPhone = (c.telefono || '').replace(/\D/g, '');
-        return (cPhone && cleanPhone && (cPhone.includes(cleanPhone) || cleanPhone.includes(cPhone))) ||
+        const cPhone = normalizeClientPhoneDigits(c.telefono || '');
+        return (cPhone && cleanPhone && cPhone === cleanPhone) ||
                (c.nombre && profile.name && c.nombre.trim().toLowerCase() === profile.name.trim().toLowerCase());
       });
 
-      const ordersCount = profile.ordersCount || (idx >= 0 ? (clients[idx].totalPedidos || 1) : 1);
+      const ordersCount = profile.ordersCount !== undefined ? profile.ordersCount : (idx >= 0 ? (clients[idx].totalPedidos || 1) : 1);
       const prevSpent = idx >= 0 ? (clients[idx].totalCompradoUSD || 0) : 0;
       const addSpent = profile.orderTotalUSD ? Number(profile.orderTotalUSD) : 0;
 
@@ -3175,15 +3513,18 @@
         return m ? Math.max(mx, parseInt(m[1], 10) || 0) : mx;
       }, 0);
       const clientRecord = {
-        id: idx >= 0 ? clients[idx].id : `CLI-${String(maxCli + 1).padStart(3, '0')}`,
+        id: profile.id || (idx >= 0 ? clients[idx].id : `CLI-${String(maxCli + 1).padStart(3, '0')}`),
         nombre: profile.name || (idx >= 0 ? clients[idx].nombre : 'Clienta Manicurista'),
         telefono: profile.phone,
+        cedula: profile.doc || (idx >= 0 ? clients[idx].cedula : ''),
         salonNegocio: profile.salon || (idx >= 0 ? clients[idx].salonNegocio : 'Particular'),
         zonaMaracaibo: profile.address || (idx >= 0 ? clients[idx].zonaMaracaibo : 'Maracaibo'),
-        nivelFidelidad: profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '🌟 Manicurista VIP Yolo'),
+        gpsCoords: profile.gpsCoords || (idx >= 0 ? clients[idx].gpsCoords : ''),
+        nivelFidelidad: profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '🌟 Manicurista Yolo'),
         totalPedidos: ordersCount,
         totalCompradoUSD: prevSpent + addSpent,
-        instagram: profile.instagram || (idx >= 0 ? clients[idx].instagram : '')
+        instagram: profile.instagram || (idx >= 0 ? clients[idx].instagram : ''),
+        pinHash: profile.pinHash || (idx >= 0 ? clients[idx].pinHash : '')
       };
 
       if (idx >= 0) {
@@ -3195,19 +3536,10 @@
       existingData.clients = clients;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(existingData));
 
+      if (localOnly) return;
+
       // Sincronizar en segundo plano con Google Sheets (TY_Clientes)
-      const sheetsUrl = (state.config && state.config.sheetsApiUrl) || DEFAULT_SHEETS_URL;
-      if (sheetsUrl && typeof fetch !== 'undefined') {
-        fetch(sheetsUrl, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save_client',
-            data: clientRecord
-          })
-        }).catch(err => console.warn("Sync CRM Client error:", err));
-      }
+      callCloudApi('save_client', clientRecord, 'POST').catch(err => console.warn("Sync CRM Client error:", err));
     } catch(err) {
       console.warn("Error guardando cliente en CRM:", err);
     }
@@ -4144,25 +4476,25 @@
     if (pwaBtn) pwaBtn.addEventListener('click', handlePwaInstallClick);
 
     const accBtn = document.getElementById('btn-open-account');
-    if (accBtn) accBtn.addEventListener('click', openClientAccountModal);
+    if (accBtn) accBtn.addEventListener('click', () => openClientAccountModal('login'));
 
     const autofillBtn = document.getElementById('btn-cart-autofill');
     if (autofillBtn) autofillBtn.addEventListener('click', handleAutofillCart);
 
-    // Consulta y autenticación de clienta por Teléfono WhatsApp
-    const btnLookupPhone = document.getElementById('btn-lookup-phone');
-    const inputLookupPhone = document.getElementById('lookup-phone-input');
-    if (btnLookupPhone && inputLookupPhone) {
-      btnLookupPhone.addEventListener('click', () => {
-        lookupClientByPhone(inputLookupPhone.value.trim());
-      });
-      inputLookupPhone.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          lookupClientByPhone(inputLookupPhone.value.trim());
-        }
-      });
+    const btnCartQuickLogin = document.getElementById('btn-cart-open-login');
+    if (btnCartQuickLogin) {
+      btnCartQuickLogin.addEventListener('click', () => openClientAccountModal('login'));
     }
+
+    const tabLoginBtn = document.getElementById('btn-auth-tab-login');
+    const tabRegBtn = document.getElementById('btn-auth-tab-register');
+    const btnSwitchReg = document.getElementById('btn-switch-to-register');
+    if (tabLoginBtn) tabLoginBtn.addEventListener('click', () => switchClientAuthTab('login', false));
+    if (tabRegBtn) tabRegBtn.addEventListener('click', () => switchClientAuthTab('register', false));
+    if (btnSwitchReg) btnSwitchReg.addEventListener('click', () => switchClientAuthTab('register', false));
+
+    const formClientLogin = document.getElementById('form-client-login');
+    if (formClientLogin) formClientLogin.addEventListener('submit', handleClientLoginSubmit);
 
     // 4. Modo Oscuro
     const btnTheme = document.getElementById('btn-toggle-theme');
@@ -4473,6 +4805,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       btnEditProf.addEventListener('click', () => {
         document.getElementById('account-view-form').style.display = 'block';
         document.getElementById('account-view-profile').style.display = 'none';
+        switchClientAuthTab('register', true);
         if (state.clientProfile) {
           document.getElementById('acc-input-name').value = state.clientProfile.name || '';
           document.getElementById('acc-input-phone').value = state.clientProfile.phone || '';
@@ -4518,13 +4851,12 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
 
     const btnLogout = document.getElementById('btn-logout-account');
     if (btnLogout) {
-      btnLogout.addEventListener('click', () => {
+      btnLogout.addEventListener('click', async () => {
         if (confirm("¿Cerrar sesión de tu perfil en este dispositivo?")) {
-          localStorage.removeItem(PROFILE_STORAGE_KEY);
-          state.clientProfile = null;
+          await clearClientSessionDurable();
           updateClientStatusBadge();
-          openClientAccountModal();
-          showToast("Sesión cerrada.", "info");
+          openClientAccountModal('login');
+          showToast("Sesión cerrada correctamente.", "info");
         }
       });
     }
@@ -5140,6 +5472,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     loadEditsFromStorage();
     checkForForcedCacheUpdate();
     initPwaSupport();
+    restoreClientSessionFromDurableStorage();
     console.log("🌸 Tiendas Yolo® Tienda PWA Iniciada con Éxito.");
   });
 
