@@ -1375,19 +1375,64 @@
     return Array.from(toneMap.values());
   }
 
+  function escapeHtmlInline(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function hasCustomMainPhoto(prod) {
+    const u = String((prod && prod.imagenURL) || '').trim();
+    if (!u) return false;
+    const lower = u.toLowerCase();
+    return lower !== 'logo-yolo.png' &&
+      lower !== 'logo-yolo.jpeg' &&
+      lower !== 'assets/logo-yolo.png' &&
+      lower !== 'assets/logo-yolo.jpeg';
+  }
+
+  function getDefaultProductCoverUrl(prod) {
+    if (!prod) return 'logo-yolo.png';
+    if (hasCustomMainPhoto(prod)) return prod.imagenURL;
+    if (Array.isArray(prod.colores)) {
+      const firstToneWithImg = prod.colores.find(c => c && hasCustomMainPhoto({ imagenURL: c.imagenURL }));
+      if (firstToneWithImg) return firstToneWithImg.imagenURL;
+    }
+    return prod.imagenURL || 'logo-yolo.png';
+  }
+
+  function getEffectiveSelectedToneIdx(prod) {
+    if (!prod || !Array.isArray(prod.colores) || prod.colores.length === 0) return -1;
+    const explicit = state.selectedColors[prod.id];
+    if (explicit !== undefined && explicit !== null && explicit >= 0 && prod.colores[explicit]) {
+      return explicit;
+    }
+    if (state.activeColorFilter && state.activeColorFilter !== 'all') {
+      const matchIdx = prod.colores.findIndex(c => {
+        const n = normalizeToneKey(c.nombre || '');
+        const h = String(c.hex || '').toLowerCase().trim();
+        return n === state.activeColorFilter || h === state.activeColorFilter;
+      });
+      if (matchIdx >= 0) return matchIdx;
+    }
+    return -1;
+  }
+
   function getProductAllPhotos(prod) {
     if (!prod) return [];
     const list = [];
     const seen = new Set();
 
-    const addPhoto = (url, label, toneIdx = -1, hex = '') => {
+    const addPhoto = (url, label, toneIdx = -1, hex = '', isMain = false) => {
       const clean = String(url || '').trim();
       if (!clean) return;
       const resolved = resolveImgPath(clean);
       if (seen.has(resolved)) {
-        // Si un tono usa la misma imagen ya registrada, vincular su toneIdx si no tiene
+        // Si un tono usa la misma imagen de una vista de galería (NO la foto principal), vincular su toneIdx
         const existing = list.find(item => item.resolved === resolved);
-        if (existing && toneIdx >= 0 && existing.toneIdx < 0) {
+        if (existing && !existing.isMain && toneIdx >= 0 && existing.toneIdx < 0) {
           existing.toneIdx = toneIdx;
           existing.hex = hex;
           existing.label = label;
@@ -1395,23 +1440,30 @@
         return;
       }
       seen.add(resolved);
-      list.push({ url: clean, resolved, label, toneIdx, hex });
+      list.push({ url: clean, resolved, label, toneIdx, hex, isMain });
     };
 
-    addPhoto(prod.imagenURL || 'logo-yolo.png', 'Foto principal', -1, '');
+    // Conservar siempre la Foto Principal cargada arriba como primera imagen
+    if (hasCustomMainPhoto(prod)) {
+      addPhoto(prod.imagenURL, 'Foto principal', -1, '', true);
+    }
 
     if (Array.isArray(prod.galeria)) {
       prod.galeria.forEach((gUrl, idx) => {
-        addPhoto(gUrl, `Vista ${idx + 2}`, -1, '');
+        addPhoto(gUrl, `Vista ${idx + 2}`, -1, '', false);
       });
     }
 
     if (Array.isArray(prod.colores)) {
       prod.colores.forEach((c, idx) => {
         if (c && c.imagenURL) {
-          addPhoto(c.imagenURL, `Tono: ${c.nombre || ('#' + (idx + 1))}`, idx, c.hex || '#d585ac');
+          addPhoto(c.imagenURL, `Tono: ${c.nombre || ('#' + (idx + 1))}`, idx, c.hex || '#d585ac', false);
         }
       });
+    }
+
+    if (list.length === 0) {
+      addPhoto(prod.imagenURL || 'logo-yolo.png', 'Foto principal', -1, '', true);
     }
 
     return list;
@@ -1458,6 +1510,9 @@
     container.querySelectorAll('[data-color]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.activeColorFilter = btn.dataset.color;
+        if (state.activeColorFilter === 'all') {
+          state.selectedColors = {};
+        }
         renderColorFilterBar();
         renderProducts();
       });
@@ -1538,6 +1593,7 @@
         resetBtn.addEventListener('click', () => {
           state.activeCategory = 'all';
           state.activeColorFilter = 'all';
+          state.selectedColors = {};
           state.searchQuery = '';
           const sInput = document.getElementById('global-search-input');
           if (sInput) sInput.value = '';
@@ -1555,19 +1611,11 @@
       const priceUSD = getPublicBcvPrice(p.precioUSD);
       const priceBs = priceUSD * rate;
       const isFeatured = p.destacado === 'SI';
-      let selectedColorIdx = state.selectedColors[p.id];
-      if (selectedColorIdx === undefined && state.activeColorFilter && state.activeColorFilter !== 'all' && Array.isArray(p.colores)) {
-        const matchIdx = p.colores.findIndex(c => {
-          const n = normalizeToneKey(c.nombre || '');
-          const h = String(c.hex || '').toLowerCase().trim();
-          return n === state.activeColorFilter || h === state.activeColorFilter;
-        });
-        if (matchIdx >= 0) selectedColorIdx = matchIdx;
-      }
-      if (selectedColorIdx === undefined) selectedColorIdx = 0;
-
-      const selectedColor = (p.colores && p.colores[selectedColorIdx]) ? p.colores[selectedColorIdx] : null;
-      const effectiveImg = (selectedColor && selectedColor.imagenURL) || p.imagenURL || 'logo-yolo.png';
+      const selectedColorIdx = getEffectiveSelectedToneIdx(p);
+      const selectedColor = (selectedColorIdx >= 0 && p.colores && p.colores[selectedColorIdx]) ? p.colores[selectedColorIdx] : null;
+      const effectiveImg = (selectedColor && selectedColor.imagenURL)
+        ? selectedColor.imagenURL
+        : getDefaultProductCoverUrl(p);
       const imgSrc = resolveImgPath(effectiveImg);
       const qty = state.cardQuantities[p.id] || 1;
       const isOutOfStock = Number(p.stockActual || 0) <= 0;
@@ -1597,12 +1645,12 @@
             <p class="product-desc">${p.descripcion || ''}</p>
             ${(p.colores && p.colores.length > 0) ? `
               <div class="product-swatches-row">
-                <span class="swatch-label">Tono: <strong>${(p.colores[selectedColorIdx] || p.colores[0]).nombre}</strong></span>
+                <span class="swatch-label">${selectedColor ? `Tono: <strong>${escapeHtmlInline(selectedColor.nombre)}</strong>` : `Tonos: <strong>${p.colores.length} ${p.colores.length === 1 ? 'disponible' : 'disponibles'}</strong>`}</span>
                 <div class="swatches-dots">
                   ${p.colores.map((c, idx) => `
                     <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${selectedColorIdx === idx ? 'active' : ''}" 
                             style="background-color: ${c.hex};" 
-                            title="${c.nombre}" 
+                            title="${escapeHtmlInline(c.nombre)}" 
                             onclick="window.YoloApp.selectProductColor('${p.id}', ${idx}, event)">
                     </button>
                   `).join('')}
@@ -1735,9 +1783,9 @@
     lightboxState.photos = photos;
     lightboxState.qty = state.cardQuantities[prod.id] || 1;
 
-    const selectedToneIdx = state.selectedColors[prod.id] || 0;
+    const selectedToneIdx = getEffectiveSelectedToneIdx(prod);
     let startIdx = 0;
-    if (Array.isArray(prod.colores) && prod.colores[selectedToneIdx]) {
+    if (selectedToneIdx >= 0 && Array.isArray(prod.colores) && prod.colores[selectedToneIdx]) {
       const toneUrl = resolveImgPath(prod.colores[selectedToneIdx].imagenURL || '');
       const foundIdx = photos.findIndex(ph => ph.toneIdx === selectedToneIdx || (toneUrl && ph.resolved === toneUrl));
       if (foundIdx >= 0) startIdx = foundIdx;
@@ -1789,8 +1837,12 @@
     if (swWrap && swDots) {
       if (Array.isArray(prod.colores) && prod.colores.length > 0) {
         swWrap.style.display = 'block';
-        const activeCol = prod.colores[selectedToneIdx] || prod.colores[0];
-        if (swLbl) swLbl.textContent = activeCol.nombre;
+        const activeCol = (selectedToneIdx >= 0 && prod.colores[selectedToneIdx]) ? prod.colores[selectedToneIdx] : null;
+        if (swLbl) {
+          swLbl.textContent = activeCol
+            ? activeCol.nombre
+            : `${prod.colores.length} ${prod.colores.length === 1 ? 'disponible' : 'disponibles'} (toca uno)`;
+        }
         swDots.innerHTML = prod.colores.map((c, idx) => `
           <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${idx === selectedToneIdx ? 'active' : ''}"
                   style="background-color:${c.hex};"
@@ -1818,32 +1870,6 @@
 
     // Botón agregar al carrito
     const addBtn = document.getElementById('plb-add-cart-btn');
-    const shareBtn = document.getElementById('plb-share-btn');
-
-    if (shareBtn) {
-      shareBtn.addEventListener('click', async () => {
-        if (!lightboxState.prodId) return;
-        const prod = state.products.find(p => p.id === lightboxState.prodId);
-        if (!prod) return;
-        const pubPrice = getPublicBcvPrice(prod.precioUSD);
-        const storeUrl = new URL('./', window.location.href).href;
-        const shareText = `✨ *${prod.nombre}* — $${pubPrice.toFixed(2)} BCV en Tiendas Yolo® 🌸\nMira el catálogo aquí: ${storeUrl}`;
-        if (navigator.share) {
-          try {
-            await navigator.share({ title: `${prod.nombre} | Tiendas Yolo®`, text: shareText, url: storeUrl });
-            return;
-          } catch (e) {
-            if (e && e.name === 'AbortError') return;
-          }
-        }
-        try {
-          await navigator.clipboard.writeText(shareText);
-          showToast('📋 Enlace del producto copiado para compartir.', 'success');
-        } catch (e) {
-          window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank', 'noopener');
-        }
-      });
-    }
     const minusBtn = document.getElementById('plb-qty-minus');
     const plusBtn = document.getElementById('plb-qty-plus');
     if (addBtn) {
@@ -1997,9 +2023,16 @@
       return;
     }
 
+    const selectedColorIdx = getEffectiveSelectedToneIdx(prod);
+    const selectedColor = (selectedColorIdx >= 0 && prod.colores && prod.colores[selectedColorIdx]) ? prod.colores[selectedColorIdx] : null;
+    const itemImg = (selectedColor && selectedColor.imagenURL) || getDefaultProductCoverUrl(prod);
+    const itemName = selectedColor ? `${prod.nombre} (${selectedColor.nombre})` : prod.nombre;
+
     const qtyToAdd = state.cardQuantities[prodId] || 1;
-    const existing = state.cart.find(item => item.id === prodId);
-    const inCart = existing ? existing.quantity : 0;
+    const existing = state.cart.find(item => item.id === prodId && item.nombre === itemName);
+    const inCart = state.cart
+      .filter(item => item.id === prodId)
+      .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
 
     if (inCart + qtyToAdd > available) {
       const remaining = available - inCart;
@@ -2007,13 +2040,9 @@
         showToast(`⚠️ Ya tienes en tu pedido todo el stock disponible (${available} unidades).`, "warning");
         return;
       }
-      const selectedColorIdx = state.selectedColors[prod.id] || 0;
-      const selectedColor = (prod.colores && prod.colores[selectedColorIdx]) ? prod.colores[selectedColorIdx] : null;
-      const itemImg = (selectedColor && selectedColor.imagenURL) || prod.imagenURL || 'logo-yolo.png';
-      const itemName = selectedColor ? `${prod.nombre} (${selectedColor.nombre})` : prod.nombre;
 
       if (existing) {
-        existing.quantity = available;
+        existing.quantity += remaining;
       } else {
         state.cart.push({
           id: prod.id,
@@ -2027,11 +2056,6 @@
       }
       showToast(`⚠️ Solo disponemos de ${available} unidades en inventario. Se ajustaron ${remaining} a tu pedido.`, "info");
     } else {
-      const selectedColorIdx = state.selectedColors[prod.id] || 0;
-      const selectedColor = (prod.colores && prod.colores[selectedColorIdx]) ? prod.colores[selectedColorIdx] : null;
-      const itemImg = (selectedColor && selectedColor.imagenURL) || prod.imagenURL || 'logo-yolo.png';
-      const itemName = selectedColor ? `${prod.nombre} (${selectedColor.nombre})` : prod.nombre;
-
       if (existing) {
         existing.quantity += qtyToAdd;
       } else {
@@ -3790,10 +3814,12 @@
         const oldImgUrl = prod.imagenURL || '';
         openPhotoCropperModal(file, async (dataUrl) => {
           prod.imagenURL = dataUrl;
+          delete state.selectedColors[prod.id];
           renderProducts();
           showToast(`☁️ Subiendo foto 1080×1080 de "${prod.nombre}"...`, "info");
           const up = await uploadPhotoToCloud(dataUrl, `${prod.sku || prod.id}.jpg`, 'productos', oldImgUrl, prod.id);
           prod.imagenURL = up.url;
+          delete state.selectedColors[prod.id];
           saveData();
           renderProducts();
           const saved = await callCloudApi('save_product', prod, 'POST');
@@ -3922,6 +3948,9 @@
       targetProd = newProd;
     }
 
+    if (targetProd && targetProd.id) {
+      delete state.selectedColors[targetProd.id];
+    }
     saveData();
     refreshCartPricesFromCatalog();
     renderCategories();
@@ -5012,23 +5041,52 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
   window.YoloApp = {
     selectProductColor: function(prodId, colorIdx, e) {
       if (e) e.stopPropagation();
-      state.selectedColors[prodId] = colorIdx;
-      
       const card = document.querySelector(`.product-card[data-product-id="${prodId}"]`);
       const prod = state.products.find(p => p.id === prodId);
+
+      // Si el usuario vuelve a tocar el mismo tono ya activo en la tarjeta, regresar a la Foto Principal
+      if (e && state.selectedColors[prodId] === colorIdx) {
+        delete state.selectedColors[prodId];
+        if (card && prod) {
+          const img = card.querySelector('.product-img');
+          if (img) {
+            img.style.opacity = '0.4';
+            img.style.transition = 'opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1)';
+            setTimeout(() => {
+              img.src = resolveImgPath(getDefaultProductCoverUrl(prod));
+              img.style.opacity = '1';
+            }, 110);
+          }
+          const swatchLabel = card.querySelector('.swatch-label');
+          if (swatchLabel && Array.isArray(prod.colores)) {
+            const cnt = prod.colores.length;
+            swatchLabel.innerHTML = `Tonos: <strong>${cnt} ${cnt === 1 ? 'disponible' : 'disponibles'}</strong>`;
+          }
+          card.querySelectorAll('.swatch-dot').forEach(s => s.classList.remove('active'));
+          return;
+        }
+        renderProducts();
+        return;
+      }
+
+      state.selectedColors[prodId] = colorIdx;
+      
       if (card && prod && prod.colores && prod.colores[colorIdx]) {
         const col = prod.colores[colorIdx];
         const img = card.querySelector('.product-img');
-        if (img && col.imagenURL) {
+        const targetImg = col.imagenURL || getDefaultProductCoverUrl(prod);
+        if (img && targetImg) {
           img.style.opacity = '0.4';
           img.style.transition = 'opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1)';
           setTimeout(() => {
-            img.src = resolveImgPath(col.imagenURL);
+            img.src = resolveImgPath(targetImg);
             img.style.opacity = '1';
           }, 110);
         }
-        const swatchLabel = card.querySelector('.swatch-label strong');
-        if (swatchLabel) swatchLabel.textContent = col.nombre;
+        const swatchLabel = card.querySelector('.swatch-label');
+        if (swatchLabel) {
+          swatchLabel.innerHTML = `Tono: <strong>${escapeHtmlInline(col.nombre)}</strong>`;
+        }
         
         const swatches = card.querySelectorAll('.swatch-dot');
         swatches.forEach((s, idx) => {
