@@ -214,7 +214,7 @@
         state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
       }
       if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
-      if (Number(cc.rateBCVEuro) > 0) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
+      if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
       if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
       // Sincronizar hashes de PIN individuales por usuario
       if (cc.USER_PIN_HASHES_JSON) {
@@ -626,9 +626,9 @@
 
   const DEFAULT_CONFIG = {
     sheetsApiUrl: DEFAULT_SHEETS_URL,
-    rateBCV: 939.56,
-    rateBCVEuro: 1013.59,
-    rateBinance: 1061.26,
+    rateBCV: 947.40,
+    rateBCVEuro: 1011.45,
+    rateBinance: 1088.69,
     tasaFijaTienda: 0,
     pricingMode: "auto_binance",
     priceRoundingMode: "ceil_half",
@@ -989,19 +989,72 @@
     }
   }
 
-  // Consulta en tiempo real de la tasa oficial del BCV (directo a bcv.org.ve al publicar + respaldo dolarapi)
+  function pickLatestHistoricRate(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    let best = null;
+    let bestFecha = '';
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item || typeof item !== 'object') continue;
+      const avg = Number(item.promedio || item.venta || item.compra || 0);
+      const fecha = String(item.fecha || '').slice(0, 10);
+      if (avg > 0 && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+        if (!best || fecha >= bestFecha) {
+          best = { promedio: avg, fecha };
+          bestFecha = fecha;
+        }
+      }
+    }
+    return best;
+  }
+
+  function formatIsoDateShort(isoStr) {
+    const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(isoStr || '');
+  }
+
+  // Consulta en tiempo real de la tasa oficial del BCV (al publicar BCV incluye fecha valor del próximo día hábil + respaldo dolarapi)
   async function fetchLiveBcvRate(forceRefresh = false) {
     try {
       const bcvSyncMode = (state.config && state.config.bcvSyncMode) || 'bcv_direct';
-      const bcvDirectPromise = (bcvSyncMode !== 'fecha_valor')
-        ? callCloudApi('get_bcv_live', forceRefresh ? { force: '1' } : {}, 'GET')
-        : Promise.resolve(null);
+      const usePublishedNext = bcvSyncMode !== 'fecha_valor';
+      const noCache = { cache: "no-cache" };
 
-      const [bcvDirectRes, bcvRes, parRes] = await Promise.allSettled([
-        bcvDirectPromise,
-        fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
-        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
+      const [histUsdRes, histEurRes, curUsdRes, curEurRes, parRes] = await Promise.allSettled([
+        usePublishedNext ? fetch("https://ve.dolarapi.com/v1/historicos/dolares/oficial", noCache) : Promise.resolve(null),
+        usePublishedNext ? fetch("https://ve.dolarapi.com/v1/historicos/euros/oficial", noCache) : Promise.resolve(null),
+        fetch("https://ve.dolarapi.com/v1/dolares/oficial", noCache),
+        usePublishedNext ? Promise.resolve(null) : fetch("https://ve.dolarapi.com/v1/euros/oficial", noCache),
+        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", noCache)
       ]);
+
+      let histUsd = null;
+      if (histUsdRes.status === 'fulfilled' && histUsdRes.value && histUsdRes.value.ok) {
+        try { histUsd = pickLatestHistoricRate(await histUsdRes.value.json()); } catch (e) {}
+      }
+
+      let curUsd = null;
+      if (curUsdRes.status === 'fulfilled' && curUsdRes.value && curUsdRes.value.ok) {
+        try {
+          const d = await curUsdRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) curUsd = { promedio: avg, fecha: String(d.fechaActualizacion || '').slice(0, 10) };
+        } catch (e) {}
+      }
+
+      let histEur = null;
+      if (histEurRes.status === 'fulfilled' && histEurRes.value && histEurRes.value.ok) {
+        try { histEur = pickLatestHistoricRate(await histEurRes.value.json()); } catch (e) {}
+      }
+
+      let curEur = null;
+      if (curEurRes.status === 'fulfilled' && curEurRes.value && curEurRes.value.ok) {
+        try {
+          const d = await curEurRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) curEur = { promedio: avg, fecha: String(d.fechaActualizacion || '').slice(0, 10) };
+        } catch (e) {}
+      }
 
       let liveBcv = 0;
       let liveEur = 0;
@@ -1009,32 +1062,39 @@
       let liveFechaValor = '';
       let liveSource = 'dolarapi';
 
-      if (bcvDirectRes.status === 'fulfilled' && bcvDirectRes.value && bcvDirectRes.value.success && bcvDirectRes.value.data) {
-        const bd = bcvDirectRes.value.data;
-        if (Number(bd.usd) > 0) {
-          liveBcv = Number(bd.usd);
-          liveSource = bd.source || 'bcv.org.ve';
-        }
-        if (Number(bd.eur) > 0) liveEur = Number(bd.eur);
-        if (bd.fechaValor) liveFechaValor = String(bd.fechaValor);
+      if (usePublishedNext && histUsd && (!curUsd || !curUsd.fecha || histUsd.fecha >= curUsd.fecha)) {
+        liveBcv = histUsd.promedio;
+        liveFechaValor = histUsd.fecha;
+        liveSource = 'bcv.org.ve';
+      } else if (curUsd) {
+        liveBcv = curUsd.promedio;
+        liveFechaValor = curUsd.fecha;
+        liveSource = 'dolarapi';
+      } else if (histUsd) {
+        liveBcv = histUsd.promedio;
+        liveFechaValor = histUsd.fecha;
+        liveSource = 'bcv.org.ve';
       }
 
-      if (liveBcv <= 0 && bcvRes.status === 'fulfilled' && bcvRes.value && bcvRes.value.ok) {
-        try {
-          const d = await bcvRes.value.json();
-          if (Number(d.promedio) > 0) liveBcv = Number(d.promedio);
-        } catch (e) {}
+      if (usePublishedNext && histEur && (!curEur || !curEur.fecha || histEur.fecha >= curEur.fecha)) {
+        liveEur = histEur.promedio;
+      } else if (curEur) {
+        liveEur = curEur.promedio;
+      } else if (histEur) {
+        liveEur = histEur.promedio;
       }
+
       if (parRes.status === 'fulfilled' && parRes.value && parRes.value.ok) {
         try {
           const d = await parRes.value.json();
-          if (Number(d.promedio) > 0) livePar = Number(d.promedio);
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) livePar = avg;
         } catch (e) {}
       }
 
       let changed = false;
-      if (liveBcv > 0 && (!state.config.isManualRate || forceRefresh)) {
-        state.config.rateBCV = liveBcv;
+      if (liveBcv > 0) {
+        state.config.rateBCV = Number(liveBcv.toFixed(4));
         state.config.bcvFechaValor = liveFechaValor;
         state.config.bcvSource = liveSource;
         state.config.rateLastUpdated = new Date().toISOString();
@@ -1042,11 +1102,11 @@
         changed = true;
       }
       if (liveEur > 0) {
-        state.config.rateBCVEuro = liveEur;
+        state.config.rateBCVEuro = Number(liveEur.toFixed(4));
         changed = true;
       }
       if (livePar > 0) {
-        state.config.rateBinance = livePar;
+        state.config.rateBinance = Number(livePar.toFixed(4));
         changed = true;
       }
 
@@ -1057,7 +1117,7 @@
         renderProducts();
         updateCartUI();
         if (forceRefresh && liveBcv > 0) {
-          const fvNote = liveFechaValor ? ` (${liveSource})` : '';
+          const fvNote = liveFechaValor ? ` · Fecha valor ${formatIsoDateShort(liveFechaValor)}` : '';
           showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveBcv.toFixed(2)} / $${fvNote}`, "success");
         }
         return;
@@ -1072,12 +1132,15 @@
   }
 
   function updateRateDisplay(isLive = false) {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = Number(state.config.rateBCV || 947.40);
     const rateEl = document.getElementById('top-rate-display');
     if (rateEl) {
+      const fv = state.config && state.config.bcvFechaValor ? formatIsoDateShort(state.config.bcvFechaValor) : '';
       rateEl.innerHTML = `${isLive ? '🟢' : '💵'} Bs. ${rate.toFixed(2)} / $ ${isLive ? '<span style="font-size:0.7em; opacity:0.85;">(En Vivo BCV)</span>' : ''}`;
       rateEl.style.cursor = 'pointer';
-      rateEl.title = 'Tasa oficial BCV. Haz clic para consultar en vivo';
+      rateEl.title = fv
+        ? `Tasa oficial BCV (Fecha valor: ${fv}). Haz clic para actualizar`
+        : 'Tasa oficial BCV. Haz clic para consultar en vivo';
       if (!rateEl.dataset.hasClickListener) {
         rateEl.dataset.hasClickListener = 'true';
         rateEl.addEventListener('click', () => {
