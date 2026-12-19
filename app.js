@@ -136,7 +136,15 @@
       let res;
       if (method === 'GET') {
         const sep = apiUrl.includes('?') ? '&' : '?';
-        res = await fetch(`${apiUrl}${sep}action=${encodeURIComponent(action)}&_ts=${Date.now()}`);
+        let extra = '';
+        if (data && typeof data === 'object') {
+          Object.keys(data).forEach(k => {
+            if (data[k] !== undefined && data[k] !== null && data[k] !== '') {
+              extra += `&${encodeURIComponent(k)}=${encodeURIComponent(String(data[k]))}`;
+            }
+          });
+        }
+        res = await fetch(`${apiUrl}${sep}action=${encodeURIComponent(action)}${extra}&_ts=${Date.now()}`);
       } else {
         res = await fetch(apiUrl, {
           method: 'POST',
@@ -196,7 +204,15 @@
       if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
         state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
       }
+      const prevBcvSyncMode = state.config.bcvSyncMode || 'bcv_direct';
       if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+      if (cc.bcvSyncMode) state.config.bcvSyncMode = String(cc.bcvSyncMode);
+      if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) {
+        state.config.aboutSpacePhotoUrl = String(cc.ABOUT_SPACE_PHOTO_URL || '').trim();
+      }
+      if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) {
+        state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
+      }
       if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
       if (Number(cc.rateBCVEuro) > 0) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
       if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
@@ -233,10 +249,14 @@
         } catch (e) {}
       }
       saveData();
+      renderAboutSpacePhoto();
       refreshCartPricesFromCatalog();
       renderColorFilterBar();
       renderProducts();
       updateCartUI();
+      if ((state.config.bcvSyncMode || 'bcv_direct') !== prevBcvSyncMode) {
+        fetchLiveBcvRate(false);
+      }
     } else if (Array.isArray(cloudData.inventario) && cloudData.inventario.length > 0) {
       renderColorFilterBar();
     }
@@ -612,6 +632,9 @@
     tasaFijaTienda: 0,
     pricingMode: "auto_binance",
     priceRoundingMode: "ceil_half",
+    bcvSyncMode: "bcv_direct",
+    aboutSpacePhotoUrl: "",
+    aboutSpacePhotoCaption: "",
     rateLastUpdated: new Date().toISOString(),
     whatsappNumber: "584146553430",
     deliveryFreeMinUSD: null,
@@ -917,6 +940,7 @@
     } catch (e) { }
 
     updateRateDisplay();
+    renderAboutSpacePhoto();
     updateClientStatusBadge();
     autoPrefillCartFromProfile();
     loadEditsFromStorage();
@@ -939,18 +963,63 @@
     }
   }
 
-  // Consulta en tiempo real de la tasa oficial del BCV (y referencia interna silenciosa)
+  function renderAboutSpacePhoto() {
+    const banner = document.getElementById('about-banner-box');
+    const wrap = document.getElementById('about-space-photo-wrap');
+    const img = document.getElementById('about-space-photo-img');
+    const cap = document.getElementById('about-space-photo-caption');
+    if (!wrap || !img) return;
+    const url = String((state.config && state.config.aboutSpacePhotoUrl) || '').trim();
+    const caption = String((state.config && state.config.aboutSpacePhotoCaption) || '').trim();
+    if (url && url !== 'logo-yolo.png') {
+      img.src = resolveImgPath(url);
+      wrap.style.display = 'block';
+      if (banner) banner.classList.add('has-space-photo');
+      if (cap) {
+        if (caption) {
+          cap.textContent = caption;
+          cap.style.display = 'block';
+        } else {
+          cap.style.display = 'none';
+        }
+      }
+    } else {
+      wrap.style.display = 'none';
+      if (banner) banner.classList.remove('has-space-photo');
+    }
+  }
+
+  // Consulta en tiempo real de la tasa oficial del BCV (directo a bcv.org.ve al publicar + respaldo dolarapi)
   async function fetchLiveBcvRate(forceRefresh = false) {
     try {
-      const [bcvRes, parRes] = await Promise.allSettled([
+      const bcvSyncMode = (state.config && state.config.bcvSyncMode) || 'bcv_direct';
+      const bcvDirectPromise = (bcvSyncMode !== 'fecha_valor')
+        ? callCloudApi('get_bcv_live', forceRefresh ? { force: '1' } : {}, 'GET')
+        : Promise.resolve(null);
+
+      const [bcvDirectRes, bcvRes, parRes] = await Promise.allSettled([
+        bcvDirectPromise,
         fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
         fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
       ]);
 
       let liveBcv = 0;
+      let liveEur = 0;
       let livePar = 0;
+      let liveFechaValor = '';
+      let liveSource = 'dolarapi';
 
-      if (bcvRes.status === 'fulfilled' && bcvRes.value && bcvRes.value.ok) {
+      if (bcvDirectRes.status === 'fulfilled' && bcvDirectRes.value && bcvDirectRes.value.success && bcvDirectRes.value.data) {
+        const bd = bcvDirectRes.value.data;
+        if (Number(bd.usd) > 0) {
+          liveBcv = Number(bd.usd);
+          liveSource = bd.source || 'bcv.org.ve';
+        }
+        if (Number(bd.eur) > 0) liveEur = Number(bd.eur);
+        if (bd.fechaValor) liveFechaValor = String(bd.fechaValor);
+      }
+
+      if (liveBcv <= 0 && bcvRes.status === 'fulfilled' && bcvRes.value && bcvRes.value.ok) {
         try {
           const d = await bcvRes.value.json();
           if (Number(d.promedio) > 0) liveBcv = Number(d.promedio);
@@ -966,8 +1035,14 @@
       let changed = false;
       if (liveBcv > 0 && (!state.config.isManualRate || forceRefresh)) {
         state.config.rateBCV = liveBcv;
+        state.config.bcvFechaValor = liveFechaValor;
+        state.config.bcvSource = liveSource;
         state.config.rateLastUpdated = new Date().toISOString();
         state.config.isManualRate = false;
+        changed = true;
+      }
+      if (liveEur > 0) {
+        state.config.rateBCVEuro = liveEur;
         changed = true;
       }
       if (livePar > 0) {
@@ -982,7 +1057,8 @@
         renderProducts();
         updateCartUI();
         if (forceRefresh && liveBcv > 0) {
-          showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveBcv.toFixed(2)} / $`, "success");
+          const fvNote = liveFechaValor ? ` (${liveSource})` : '';
+          showToast(`💵 Tasa BCV Oficial actualizada: Bs. ${liveBcv.toFixed(2)} / $${fvNote}`, "success");
         }
         return;
       }
@@ -991,7 +1067,7 @@
     }
     updateRateDisplay(false);
     if (forceRefresh) {
-      showToast(`Tasa BCV local activa: Bs. ${Number(state.config.rateBCV || 939.56).toFixed(2)}`, "info");
+      showToast(`Tasa BCV local activa: Bs. ${Number(state.config.rateBCV || 947.40).toFixed(2)}`, "info");
     }
   }
 
