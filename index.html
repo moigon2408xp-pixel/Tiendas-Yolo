@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=30">
-  <link rel="apple-touch-icon" href="icon-192.png?v=30">
-  <link rel="manifest" href="manifest.webmanifest?v=30">
+  <link rel="icon" type="image/png" href="favicon.png?v=31">
+  <link rel="apple-touch-icon" href="icon-192.png?v=31">
+  <link rel="manifest" href="manifest.webmanifest?v=31">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,7 +27,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261218_v30">
+  <link rel="stylesheet" href="styles.css?v=20261218_v31">
 </head>
 
 <body class="theme-light">
@@ -262,7 +262,7 @@
       </div>
 
       <!-- BANNER SOBRE NOSOTROS -->
-      <div class="insu-banner-entrepreneur">
+      <div class="insu-banner-entrepreneur" id="about-banner-box">
         <div class="insu-entrepreneur-content">
           <span class="insu-entrepreneur-tag">✨ Sobre Nosotros · Maracaibo</span>
           <h3 class="insu-entrepreneur-title">Conoce Tiendas Yolo®</h3>
@@ -288,6 +288,10 @@
               📄 Armar Presupuesto Formal
             </button>
           </div>
+        </div>
+        <div class="about-space-photo-wrap" id="about-space-photo-wrap" style="display:none;">
+          <img id="about-space-photo-img" src="logo-yolo.png" alt="Espacio Tiendas Yolo" referrerpolicy="no-referrer" onerror="this.closest('.about-space-photo-wrap').style.display='none'">
+          <span class="about-space-photo-caption" id="about-space-photo-caption" style="display:none;"></span>
         </div>
       </div>
 
@@ -1622,7 +1626,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261218_v30"></script>
+  <script src="app.js?v=20261218_v31"></script>
 </body>
 
 </html>
