@@ -1951,9 +1951,15 @@
           </div>
 
           <div class="product-image-container" onclick="window.YoloApp.openProductLightbox('${p.id}')" title="Toca para ampliar y ver detalles">
-            ${isFeatured ? '<span class="badge-tag featured">⭐ Destacado</span>' : ''}
-            ${isOutOfStock ? '<span class="badge-tag" style="background:#ef4444; color:#fff; top:8px; left:8px;">🔴 Agotado</span>' : ''}
+            ${(isFeatured && !isOutOfStock) ? '<span class="badge-tag featured">⭐ Destacado</span>' : ''}
             <img src="${imgSrc}" alt="${p.nombre}" class="product-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            ${isOutOfStock ? `
+              <div class="sold-out-overlay" aria-hidden="true">
+                <div class="sold-out-ribbon-wrap">
+                  <span class="sold-out-ribbon">AGOTADO</span>
+                </div>
+              </div>
+            ` : ''}
             <span class="product-zoom-badge" aria-hidden="true">🔍</span>
             ${totalPhotos > 1 ? `<span class="product-gallery-badge">📷 ${totalPhotos}</span>` : ''}
           </div>
@@ -1985,18 +1991,17 @@
               <span class="price-bs">Bs. ${priceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>
 
-            <div class="product-card-actions-wrapper">
-              <div class="card-qty-stepper">
-                <button type="button" class="btn-stepper" ${isOutOfStock ? 'disabled' : ''} onclick="window.YoloApp.adjustCardQty('${p.id}', -1)">-</button>
-                <span class="stepper-val" id="stepper-val-${p.id}">${qty}</span>
-                <button type="button" class="btn-stepper" ${isOutOfStock ? 'disabled' : ''} onclick="window.YoloApp.adjustCardQty('${p.id}', 1)">+</button>
-              </div>
-
+            <div class="product-card-actions-wrapper ${isOutOfStock ? 'is-sold-out-actions' : ''}">
               ${isOutOfStock ? `
-                <button class="btn-add-cart-primary" disabled style="opacity:0.55; cursor:not-allowed; background:#64748b;">
+                <button type="button" class="btn-add-cart-primary btn-sold-out-pill" disabled aria-disabled="true">
                   <span>Agotado</span>
                 </button>
               ` : `
+                <div class="card-qty-stepper">
+                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${p.id}', -1)">-</button>
+                  <span class="stepper-val" id="stepper-val-${p.id}">${qty}</span>
+                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${p.id}', 1)">+</button>
+                </div>
                 <button class="btn-add-cart-primary" onclick="window.YoloApp.addToCart('${p.id}')">
                   <span>🛒 Agregar</span>
                 </button>
@@ -2191,18 +2196,28 @@
       }
     }
 
+    // Estado visual "Agotado" sobre la foto ampliada y acciones
+    const plbStage = document.getElementById('plb-stage');
+    const plbSoldOutOverlay = document.getElementById('plb-sold-out-overlay');
+    const plbQtyStepper = document.getElementById('plb-qty-stepper');
+    if (plbStage) plbStage.classList.toggle('is-sold-out', isOutOfStock);
+    if (plbSoldOutOverlay) plbSoldOutOverlay.style.display = isOutOfStock ? 'flex' : 'none';
+    if (plbQtyStepper) plbQtyStepper.style.display = isOutOfStock ? 'none' : 'inline-flex';
+
     // Botón agregar al carrito
     const addBtn = document.getElementById('plb-add-cart-btn');
     const minusBtn = document.getElementById('plb-qty-minus');
     const plusBtn = document.getElementById('plb-qty-plus');
     if (addBtn) {
+      addBtn.classList.toggle('btn-sold-out-pill', isOutOfStock);
+      addBtn.style.opacity = '';
       if (isOutOfStock) {
         addBtn.disabled = true;
-        addBtn.style.opacity = '0.55';
-        addBtn.innerHTML = '<span>Agotado</span>';
+        addBtn.setAttribute('aria-disabled', 'true');
+        addBtn.innerHTML = '<span>Temporalmente Agotado</span>';
       } else {
         addBtn.disabled = false;
-        addBtn.style.opacity = '1';
+        addBtn.removeAttribute('aria-disabled');
         addBtn.innerHTML = '<span>🛒 Agregar al Carrito</span>';
       }
     }
