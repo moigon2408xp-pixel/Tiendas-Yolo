@@ -10,7 +10,7 @@
     "standalone",
     "minimal-ui"
   ],
-  "background_color": "#fff7fa",
+  "background_color": "#d585ac",
   "theme_color": "#d585ac",
   "orientation": "portrait-primary",
   "id": "tiendas-yolo-store-v1",
