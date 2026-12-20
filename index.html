@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=33">
-  <link rel="apple-touch-icon" href="icon-192.png?v=33">
-  <link rel="manifest" href="manifest.webmanifest?v=33">
+  <link rel="icon" type="image/png" href="favicon.png?v=34">
+  <link rel="apple-touch-icon" href="icon-192.png?v=34">
+  <link rel="manifest" href="manifest.webmanifest?v=34">
 
   <style id="ty-splash-inline-css">
     #ty-app-splash {
@@ -78,7 +78,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261219_v33">
+  <link rel="stylesheet" href="styles.css?v=20261220_v34">
 </head>
 
 <body class="theme-light">
@@ -1604,6 +1604,11 @@
             <span class="plb-counter-pill" id="plb-counter" style="display:none;">1 / 1</span>
             <button type="button" class="plb-nav-btn plb-nav-prev" id="plb-prev-btn" style="display:none;" aria-label="Foto anterior">‹</button>
             <img id="plb-main-img" class="plb-main-img" src="logo-yolo.png" alt="Producto Tiendas Yolo" referrerpolicy="no-referrer">
+            <div class="sold-out-overlay sold-out-overlay-lg" id="plb-sold-out-overlay" style="display:none;" aria-hidden="true">
+              <div class="sold-out-ribbon-wrap">
+                <span class="sold-out-ribbon">AGOTADO</span>
+              </div>
+            </div>
             <button type="button" class="plb-nav-btn plb-nav-next" id="plb-next-btn" style="display:none;" aria-label="Foto siguiente">›</button>
             <span class="plb-photo-caption" id="plb-photo-caption" style="display:none;"></span>
             <button type="button" class="plb-zoom-btn" id="plb-zoom-btn">🔍 Zoom</button>
@@ -1638,7 +1643,7 @@
           </div>
 
           <div class="plb-actions-row">
-            <div class="card-qty-stepper">
+            <div class="card-qty-stepper" id="plb-qty-stepper">
               <button type="button" class="btn-stepper" id="plb-qty-minus">-</button>
               <span class="stepper-val" id="plb-qty-val">1</span>
               <button type="button" class="btn-stepper" id="plb-qty-plus">+</button>
@@ -1702,7 +1707,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261219_v33"></script>
+  <script src="app.js?v=20261220_v34"></script>
 </body>
 
 </html>
