@@ -5612,6 +5612,10 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     checkForForcedCacheUpdate();
     initPwaSupport();
     restoreClientSessionFromDurableStorage();
+    if (typeof window.__tyDismissSplash === 'function') {
+      const isEditLaunch = new URLSearchParams(window.location.search).get('mode') === 'edit';
+      window.__tyDismissSplash(isEditLaunch);
+    }
     console.log("🌸 Tiendas Yolo® Tienda PWA Iniciada con Éxito.");
   });
 
