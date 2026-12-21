@@ -4328,21 +4328,32 @@
 
   async function deleteProduct(prodId) {
     const prod = state.products.find(p => p.id === prodId);
-    if (!prod) return;
-    if (confirm(`¿Estás segura de eliminar "${prod.nombre}" del catálogo? (También se eliminarán sus fotos en Google Drive)`)) {
+    if (!prod) return false;
+    if (!confirm(`¿Estás segura de eliminar permanentemente "${prod.nombre}" del catálogo y de la nube? (También se eliminarán sus fotos en Google Drive)`)) {
+      return false;
+    }
+
+    showToast(`☁️ Eliminando "${prod.nombre}" de la nube...`, "info");
+    const res = await callCloudApi('delete_product', { id: prodId }, 'POST');
+    if (res && res.success) {
       state.products = state.products.filter(p => p.id !== prodId);
       saveData();
       renderCategories();
       renderColorFilterBar();
       renderProducts();
       syncGalleriesFallbackToCloud();
-      const res = await callCloudApi('delete_product', { id: prodId }, 'POST');
-      if (res && res.success) {
-        showToast("☁️ Insumo y fotos eliminados de la nube", "success");
+      if (res.data && res.data.deleted === false) {
+        await syncCatalogFromCloud();
+        showToast(`✅ Catálogo sincronizado con la nube.`, "success");
       } else {
-        showToast("🗑️ Insumo eliminado localmente", "info");
+        showToast(`☁️ "${prod.nombre}" y sus fotos eliminados permanentemente de la nube`, "success");
       }
+      return true;
     }
+
+    const errMsg = (res && res.error) ? res.error : 'sin conexión';
+    showToast(`❌ No se pudo eliminar "${prod.nombre}" en la nube (${errMsg}). Verifica tu internet e intenta de nuevo.`, "error");
+    return false;
   }
 
   async function handleProductEditorSave(e) {
@@ -5048,11 +5059,20 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
 
     const peDeleteBtn = document.getElementById('btn-pe-delete-prod');
     if (peDeleteBtn) {
-      peDeleteBtn.addEventListener('click', () => {
+      peDeleteBtn.addEventListener('click', async () => {
         const id = document.getElementById('pe-input-id').value;
-        if (id) {
-          deleteProduct(id);
-          document.getElementById('modal-product-editor').style.display = 'none';
+        if (!id) return;
+        const prevTxt = peDeleteBtn.innerHTML;
+        peDeleteBtn.disabled = true;
+        peDeleteBtn.textContent = '⏳ Eliminando...';
+        try {
+          const deleted = await deleteProduct(id);
+          if (deleted) {
+            document.getElementById('modal-product-editor').style.display = 'none';
+          }
+        } finally {
+          peDeleteBtn.disabled = false;
+          peDeleteBtn.innerHTML = prevTxt;
         }
       });
     }
