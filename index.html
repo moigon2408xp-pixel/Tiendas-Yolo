@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=35">
-  <link rel="apple-touch-icon" href="icon-192.png?v=35">
-  <link rel="manifest" href="manifest.webmanifest?v=35">
+  <link rel="icon" type="image/png" href="favicon.png?v=36">
+  <link rel="apple-touch-icon" href="icon-192.png?v=36">
+  <link rel="manifest" href="manifest.webmanifest?v=36">
 
   <style id="ty-splash-inline-css">
     #ty-app-splash {
@@ -78,7 +78,7 @@
     rel="stylesheet">
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=20261220_v35">
+  <link rel="stylesheet" href="styles.css?v=20261222_v36">
 </head>
 
 <body class="theme-light">
@@ -136,19 +136,13 @@
     </button>
   </div>
 
-  <!-- TOP BANNER DE INFORMACIÓN Y TASA EN VIVO -->
+  <!-- TOP BANNER DE INFORMACIÓN Y REDES -->
   <aside class="top-info-bar">
     <div class="top-info-content">
       <div class="info-item">
         <span class="pulse-dot"></span>
         <span class="info-label">Maracaibo:</span>
         <span class="info-highlight" id="top-delivery-badge">📍 Delivery en Maracaibo con cobro según destino</span>
-      </div>
-      <div class="info-item rate-ticker" id="rate-ticker-box" title="Haz clic para actualizar la tasa del día"
-        style="cursor:pointer;">
-        <span class="info-label">💵 Tasa Hoy:</span>
-        <span class="rate-val" id="top-rate-display">Bs. 887.30 / $</span>
-        <span style="font-size:0.75rem; opacity:0.85; margin-left:3px;">✏️</span>
       </div>
       <div class="info-item">
         <div class="bio-social-bar mini-bar">
@@ -257,7 +251,7 @@
             </svg>
           </span>
           <span class="cart-count-badge" id="cart-counter">0</span>
-          <span class="cart-total-badge" id="cart-total-header">$0.00</span>
+          <span class="cart-total-badge" id="cart-total-header">Bs. 0,00</span>
         </button>
 
         <!-- TEMA CLARO / OSCURO -->
@@ -601,7 +595,7 @@
           <div class="form-group">
             <label for="cart-payment-method" class="form-label">Método de Pago:</label>
             <select id="cart-payment-method" class="select-styled">
-              <option value="Pago Móvil">📲 Pago Móvil (Bs. Tasa Oficial BCV)</option>
+              <option value="Pago Móvil">📲 Pago Móvil (Bolívares Bs.)</option>
               <option value="Efectivo $">💵 Dólares en Efectivo ($ USD)</option>
               <option value="Binance">🟡 Binance Pay USDT ($)</option>
             </select>
@@ -622,26 +616,26 @@
         <div class="cart-totals-breakdown">
           <div class="total-line">
             <span>Subtotal Insumos:</span>
-            <span id="cart-summary-subtotal">$0.00</span>
+            <span id="cart-summary-subtotal">Bs. 0,00</span>
           </div>
           <div class="total-line" id="cart-vip-discount-row"
             style="display:none; color:var(--ty-primary-dark); font-weight:700;">
             <span>👑 Descuento Club VIP (<span id="cart-vip-pct-label">10%</span>):</span>
-            <span id="cart-summary-vip-discount">-$0.00</span>
+            <span id="cart-summary-vip-discount">-Bs. 0,00</span>
           </div>
           <div class="total-line" id="cart-cash-discount-row" style="display:none; color:#15803d; font-weight:700;">
             <span>💵 Beneficio Pago en Divisas (<span id="cart-cash-pct-label">10%</span>):</span>
-            <span id="cart-summary-cash-discount">-$0.00</span>
+            <span id="cart-summary-cash-discount">-Bs. 0,00</span>
           </div>
           <div class="total-line" id="cart-delivery-fee-row">
             <span>Delivery Maracaibo:</span>
-            <span id="cart-summary-delivery">$0.00</span>
+            <span id="cart-summary-delivery">Bs. 0,00</span>
           </div>
           <div class="total-line grand-total">
             <span>Total a Pagar:</span>
             <div class="grand-total-numbers">
-              <span class="total-usd" id="cart-summary-total-usd">$0.00</span>
-              <span class="total-bs" id="cart-summary-total-bs">Bs. 0.00</span>
+              <span class="total-bs-primary" id="cart-summary-total-bs">Bs. 0,00</span>
+              <span class="total-usd-ref" id="cart-summary-total-usd">Ref. $0.00</span>
             </div>
           </div>
         </div>
@@ -688,14 +682,14 @@
         <!-- RESUMEN DE TOTAL -->
         <div class="payment-order-summary-card">
           <div class="summary-col">
-            <span class="summary-label">Monto en Dólares ($):</span>
-            <strong class="summary-amount-usd" id="pay-modal-usd">$0.00</strong>
+            <span class="summary-label">Total a Pagar (Bolívares):</span>
+            <strong class="summary-amount-bs" id="pay-modal-bs">Bs. 0,00</strong>
+            <span class="summary-rate" id="pay-modal-rate-note">Pago Móvil / Transferencia en Bs.</span>
           </div>
           <div class="summary-divider"></div>
           <div class="summary-col">
-            <span class="summary-label">Monto en Bolívares (Bs):</span>
-            <strong class="summary-amount-bs" id="pay-modal-bs">Bs. 0.00</strong>
-            <span class="summary-rate" id="pay-modal-rate-note">Tasa: Bs. 395.50 / $</span>
+            <span class="summary-label">Referencia en Dólares:</span>
+            <strong class="summary-amount-usd" id="pay-modal-usd">Ref. $0.00</strong>
           </div>
         </div>
 
@@ -747,7 +741,7 @@
             <div class="form-group">
               <label for="pay-input-method" class="form-label">Método Realizado: *</label>
               <select id="pay-input-method" class="select-styled" required>
-                <option value="Pago Móvil">📲 Pago Móvil (Bs. Tasa BCV)</option>
+                <option value="Pago Móvil">📲 Pago Móvil (Bolívares Bs.)</option>
                 <option value="Efectivo $">💵 Dólares en Efectivo ($ USD)</option>
                 <option value="Binance">🟡 Binance Pay ($ USDT)</option>
               </select>
@@ -793,7 +787,7 @@
 
             <div class="form-group">
               <label for="pay-input-amount" class="form-label">Monto Transferido: *</label>
-              <input type="text" id="pay-input-amount" class="form-input" placeholder="Ej: Bs. 3950.00 o $10.00"
+              <input type="text" id="pay-input-amount" class="form-input" placeholder="Ej: Bs. 3.300,00 o Ref. $3.00"
                 required>
             </div>
           </div>
@@ -887,8 +881,8 @@
               <tr>
                 <th>Cant.</th>
                 <th>Insumo</th>
-                <th>P. Unit ($)</th>
-                <th>Total ($)</th>
+                <th>P. Unit (Bs.)</th>
+                <th>Total (Bs.)</th>
               </tr>
             </thead>
             <tbody id="ticket-items-tbody"></tbody>
@@ -898,21 +892,21 @@
         <div class="ticket-totals-section">
           <div class="ticket-total-row">
             <span>Subtotal:</span>
-            <span id="ticket-subtotal-usd">$0.00</span>
+            <span id="ticket-subtotal-usd">Bs. 0,00</span>
           </div>
           <div class="ticket-total-row" id="ticket-discount-row" style="display:none; color:#059669; font-weight:600;">
-            <span id="ticket-discount-label">Ahorro Divisas:</span>
-            <span id="ticket-discount-usd">-$0.00</span>
+            <span id="ticket-discount-label">Descuento Club VIP:</span>
+            <span id="ticket-discount-usd">-Bs. 0,00</span>
           </div>
           <div class="ticket-total-row">
             <span>Delivery:</span>
-            <span id="ticket-delivery-usd" class="font-bold">$0.00</span>
+            <span id="ticket-delivery-usd" class="font-bold">Bs. 0,00</span>
           </div>
           <div class="ticket-total-row total-highlight">
             <strong>TOTAL A PAGAR:</strong>
             <div class="ticket-grand-numbers">
-              <strong id="ticket-total-usd">$0.00</strong>
-              <span id="ticket-total-bs">(Bs. 0.00)</span>
+              <strong id="ticket-total-bs">Bs. 0,00</strong>
+              <span id="ticket-total-usd">(Ref. $0.00)</span>
             </div>
           </div>
         </div>
@@ -964,7 +958,7 @@
             <div class="quote-pill-id" id="print-quote-id">COT-2026-0001</div>
             <p><strong>Fecha:</strong> <span id="print-quote-date">21/10/2026</span></p>
             <p><strong>Validez:</strong> <span id="print-quote-validity">7 días continuos</span></p>
-            <p><strong>Tasa referencial:</strong> <span id="print-quote-rate">Bs. 395.50 / $</span></p>
+            <p><strong>Moneda:</strong> <span id="print-quote-rate">Bolívares (Bs.) y Ref. $</span></p>
           </div>
         </div>
 
@@ -983,17 +977,17 @@
             <tr>
               <th>Cant.</th>
               <th>Descripción del Insumo</th>
-              <th>Precio Unit. ($)</th>
-              <th>Total ($)</th>
-              <th>Total (Bs)</th>
+              <th>Precio Unit. (Bs.)</th>
+              <th>Total (Bs.)</th>
+              <th>Ref. ($)</th>
             </tr>
           </thead>
           <tbody id="print-quote-items-body"></tbody>
           <tfoot>
             <tr>
               <td colspan="3" class="text-right font-bold">Subtotal Insumos:</td>
-              <td class="font-bold" id="print-quote-subtotal-usd">$0.00</td>
-              <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0.00</td>
+              <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0,00</td>
+              <td class="font-bold" id="print-quote-subtotal-usd">Ref. $0.00</td>
             </tr>
             <tr>
               <td colspan="3" class="text-right font-bold">Delivery / Despacho:</td>
@@ -1001,14 +995,14 @@
             </tr>
             <tr class="grand-total-quote-row">
               <td colspan="3" class="text-right font-bold">TOTAL GENERAL:</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-usd">$0.00</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0.00</td>
+              <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0,00</td>
+              <td class="font-bold highlight-val" id="print-quote-grand-usd">Ref. $0.00</td>
             </tr>
           </tfoot>
         </table>
 
         <div class="quote-terms-box">
-          <p><strong>Condiciones Comerciales:</strong> Precios calculados a la tasa del día. El apartado de mercancía se
+          <p><strong>Condiciones Comerciales:</strong> Precios vigentes en Bolívares y Ref. USD. El apartado de mercancía se
             confirma al verificar el comprobante de pago móvil o divisa. Delivery en Maracaibo calculado según la
             dirección de entrega.</p>
           <p class="quote-signature-note"><em>Gracias por preferir a Tiendas Yolo®.</em></p>
@@ -1280,7 +1274,7 @@
 
           <div class="form-grid-3">
             <div class="form-group">
-              <label for="pe-input-price" class="form-label">Precio Venta Base ($ Binance): *</label>
+              <label for="pe-input-price" class="form-label">Precio Ref. ($): *</label>
               <input type="number" step="0.01" id="pe-input-price" class="form-input" required>
             </div>
             <div class="form-group">
@@ -1294,7 +1288,7 @@
           </div>
 
           <div id="pe-bcv-live-preview" class="prod-bcv-preview-bar">
-            💡 En tienda pública se mostrará a: <strong>$0.00 BCV</strong> (Bs. 0,00)
+            💡 En tienda pública se verá: <strong>Bs. 0,00</strong> · Ref. $0.00
           </div>
 
           <div class="form-group">
@@ -1442,7 +1436,7 @@
             <div class="learning-step-icon">📄</div>
             <h4>Cotizaciones Formales</h4>
             <p>Si tienes un salón, academia o necesitas presupuesto para tus alumnas, presiona
-              <strong>"Cotizar"</strong>. Genera al instante un documento formal con precios en $ y Bs., validez de 7
+              <strong>"Cotizar"</strong>. Genera al instante un documento formal con precios en Bs. y Ref. $, validez de 7
               días, exportable a PDF o WhatsApp.
             </p>
           </div>
@@ -1451,7 +1445,7 @@
             <div class="learning-step-badge">Paso 3</div>
             <div class="learning-step-icon">💳</div>
             <h4>Pago Móvil & Binance Pay</h4>
-            <p>Aceptamos Efectivo $, Pago Móvil Banesco (a la tasa oficial BCV) y Binance Pay / USDT. La app te muestra
+            <p>Aceptamos Pago Móvil Banesco (Bs.), Efectivo $ y Binance Pay / USDT. La app te muestra
               los datos oficiales con botones de 1 clic para copiar. Al confirmar tu pago, el sistema emitirá tu código
               de autenticación único <strong>AUTH-YOLO-XXXXXX</strong>.</p>
           </div>
@@ -1573,10 +1567,10 @@
               class="gps-stat-card">
               <span style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Tarifa
                 Delivery</span>
-              <div style="font-size:1.3rem; font-weight:800; color:var(--ty-primary-dark);" id="gps-cost-usd">$0.00
+              <div style="font-size:1.22rem; font-weight:800; color:var(--ty-primary-dark);" id="gps-cost-bs">Bs. 0,00
               </div>
-              <span style="font-size:0.75rem; font-weight:600; color:var(--text-secondary);" id="gps-cost-bs">Bs.
-                0.00</span>
+              <span style="font-size:0.75rem; font-weight:600; color:var(--text-secondary);" id="gps-cost-usd">Ref.
+                $0.00</span>
             </div>
           </div>
         </div>
@@ -1635,11 +1629,10 @@
           </div>
 
           <div class="plb-price-card">
-            <div class="plb-price-usd-row">
-              <span class="plb-price-usd" id="plb-price-usd">$0.00</span>
-              <span class="price-bcv-tag">BCV</span>
+            <div class="plb-price-bs-row">
+              <span class="plb-price-bs-primary" id="plb-price-bs">Bs. 0,00</span>
             </div>
-            <div class="plb-price-bs" id="plb-price-bs">Bs. 0,00</div>
+            <div class="plb-price-usd-ref" id="plb-price-usd">Ref. $0.00</div>
           </div>
 
           <div class="plb-actions-row">
@@ -1707,7 +1700,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261220_v35"></script>
+  <script src="app.js?v=20261222_v36"></script>
 </body>
 
 </html>
