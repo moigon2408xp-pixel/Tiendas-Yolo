@@ -202,9 +202,9 @@
       state.config.cashDiscountPercent = 0;
       if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
       if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
-        state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
+        const parsedFixed = Number(cc.tasaFijaTienda) || 0;
+        if (parsedFixed > 0) state.config.tasaFijaTienda = parsedFixed;
       }
-      const prevBcvSyncMode = state.config.bcvSyncMode || 'bcv_direct';
       if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
       if (cc.bcvSyncMode) state.config.bcvSyncMode = String(cc.bcvSyncMode);
       if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) {
@@ -254,9 +254,6 @@
       renderColorFilterBar();
       renderProducts();
       updateCartUI();
-      if ((state.config.bcvSyncMode || 'bcv_direct') !== prevBcvSyncMode) {
-        fetchLiveBcvRate(false);
-      }
     } else if (Array.isArray(cloudData.inventario) && cloudData.inventario.length > 0) {
       renderColorFilterBar();
     }
@@ -624,14 +621,16 @@
 
   const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycby7q4Lyy_RF3qFjW2jdzKVqKQHODW2tMTBEBbG4EcFXosdrzE_iOCxeodVWYis0_-1QCQ/exec";
 
+  const DEFAULT_STORE_RATE = 1100;
+
   const DEFAULT_CONFIG = {
     sheetsApiUrl: DEFAULT_SHEETS_URL,
     rateBCV: 947.40,
     rateBCVEuro: 1011.45,
     rateBinance: 1088.69,
-    tasaFijaTienda: 0,
-    pricingMode: "auto_binance",
-    priceRoundingMode: "ceil_half",
+    tasaFijaTienda: DEFAULT_STORE_RATE,
+    pricingMode: "manual",
+    priceRoundingMode: "exact",
     bcvSyncMode: "bcv_direct",
     aboutSpacePhotoUrl: "",
     aboutSpacePhotoCaption: "",
@@ -650,55 +649,50 @@
   };
 
   // ============================================================================
-  // MOTOR DE AJUSTE BCV REDONDEADO (INVISIBLE AL CLIENTE · BASE BINANCE -> BCV)
+  // MOTOR DE PRECIOS v36 — BOLÍVARES CON TASA DE LA TIENDA + REF. USD EXACTO
+  // Línea 1: Bs. = Precio Base USD × Tasa de la Tienda (tasaFijaTienda, def. 1100)
+  // Línea 2: Ref. $X.XX exacto (sin inflar ni mostrar BCV al público)
   // ============================================================================
-  function applyPriceRounding(val, mode = 'ceil_half') {
-    const n = Math.max(0, Number(val) || 0);
-    if (n <= 0) return 0;
-    const clean = Math.round(n * 10000) / 10000;
-    switch (mode) {
-      case 'ceil_int': return Math.ceil(clean);
-      case 'round_int': return Math.max(1, Math.round(clean));
-      case 'round_half': return Math.round(clean * 2) / 2;
-      case 'exact': return Math.round(clean * 100) / 100;
-      case 'ceil_half':
-      default:
-        return Math.ceil(clean * 2) / 2;
-    }
+  function formatBsVE(val) {
+    return `Bs. ${Number(val || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function formatRefUsd(val) {
+    return `Ref. $${Number(val || 0).toFixed(2)}`;
+  }
+
+  function getStoreRate() {
+    const cfg = state.config || {};
+    const fixedRate = Number(cfg.tasaFijaTienda || 0);
+    return fixedRate > 0 ? fixedRate : DEFAULT_STORE_RATE;
   }
 
   function getStorePricingContext() {
     const cfg = state.config || {};
-    const bcvUsd = Number(cfg.rateBCV || 939.56);
-    const binance = Number(cfg.rateBinance || 0);
-    const fixedRate = Number(cfg.tasaFijaTienda || 0);
-    const mode = cfg.pricingMode || (fixedRate > 0 ? 'manual' : 'auto_binance');
-    const rounding = cfg.priceRoundingMode || 'ceil_half';
-
-    let activeTargetRate = bcvUsd;
-    if (mode === 'manual' && fixedRate > 0) {
-      activeTargetRate = fixedRate;
-    } else if (mode === 'auto_binance' && binance > 0) {
-      activeTargetRate = binance;
-    } else if (mode === 'bcv_direct') {
-      activeTargetRate = bcvUsd;
-    } else if (fixedRate > 0) {
-      activeTargetRate = fixedRate;
-    } else if (binance > 0) {
-      activeTargetRate = binance;
-    }
-
-    const ratio = (bcvUsd > 0 && activeTargetRate > bcvUsd) ? (activeTargetRate / bcvUsd) : 1;
-    return { bcvUsd, binance, fixedRate, mode, rounding, activeTargetRate, ratio };
+    const storeRate = getStoreRate();
+    return {
+      storeRate,
+      fixedRate: storeRate,
+      activeTargetRate: storeRate,
+      mode: 'manual',
+      rounding: 'exact',
+      ratio: 1
+    };
   }
 
-  function getPublicBcvPrice(baseUsd) {
+  function getPublicPrice(baseUsd) {
     const base = Math.max(0, Number(baseUsd) || 0);
-    const ctx = getStorePricingContext();
-    if (ctx.ratio > 1.0001) {
-      return applyPriceRounding(base * ctx.ratio, ctx.rounding);
-    }
     return Math.round(base * 100) / 100;
+  }
+
+  // Alias retrocompatible: devuelve siempre el precio base USD exacto (sin conversión BCV)
+  function getPublicBcvPrice(baseUsd) {
+    return getPublicPrice(baseUsd);
+  }
+
+  function calcPriceBs(usdAmount) {
+    const usd = Math.max(0, Number(usdAmount) || 0);
+    return Math.round(usd * getStoreRate() * 100) / 100;
   }
 
   function refreshCartPricesFromCatalog() {
@@ -707,10 +701,10 @@
     state.cart.forEach(item => {
       const prod = (state.products || []).find(p => p.id === item.id);
       if (prod) {
-        const nextPrice = getPublicBcvPrice(prod.precioUSD);
+        const nextPrice = getPublicPrice(prod.precioUSD);
         if (nextPrice !== Number(item.precioUSD)) {
           item.precioUSD = nextPrice;
-          item.precioBaseUSD = Number(prod.precioUSD || 0);
+          item.precioBaseUSD = nextPrice;
           changed = true;
         }
       }
@@ -722,11 +716,10 @@
     const bar = document.getElementById('pe-bcv-live-preview');
     const inp = document.getElementById('pe-input-price');
     if (!bar || !inp) return;
-    const base = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
-    const bcvPrice = getPublicBcvPrice(base);
-    const bcvRate = Number(state.config.rateBCV || 939.56);
-    const bsAmt = bcvPrice * bcvRate;
-    bar.innerHTML = `💡 En tienda pública se mostrará a: <strong>$${bcvPrice.toFixed(2)} BCV</strong> (Bs. ${bsAmt.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+    const base = getPublicPrice(parseFloat(String(inp.value || '0').replace(',', '.')) || 0);
+    const storeRate = getStoreRate();
+    const bsAmt = calcPriceBs(base);
+    bar.innerHTML = `💡 En tienda pública se verá: <strong>${formatBsVE(bsAmt)}</strong> · Ref. $${base.toFixed(2)} <span style="opacity:0.82;">(Tasa Tienda: ${formatBsVE(storeRate)})</span>`;
   }
 
   // Coordenadas oficiales de Tiendas Yolo Maracaibo (Urb. El Trébol / Circunvalación 2 Sur)
@@ -905,6 +898,9 @@
         if (!state.config.sheetsApiUrl || !state.config.sheetsApiUrl.includes('script.google.com')) {
           state.config.sheetsApiUrl = DEFAULT_SHEETS_URL;
         }
+        if (!(Number(state.config.tasaFijaTienda) > 0)) {
+          state.config.tasaFijaTienda = DEFAULT_STORE_RATE;
+        }
         state.cart = parsed.cart || [];
       } else {
         state.products = SEED_PRODUCTS;
@@ -939,12 +935,11 @@
       if (prof) state.clientProfile = JSON.parse(prof);
     } catch (e) { }
 
-    updateRateDisplay();
+    refreshCartPricesFromCatalog();
     renderAboutSpacePhoto();
     updateClientStatusBadge();
     autoPrefillCartFromProfile();
     loadEditsFromStorage();
-    fetchLiveBcvRate();
     syncCatalogFromCloud();
   }
 
@@ -1924,11 +1919,11 @@
       return;
     }
 
-    const rate = Number(state.config.rateBCV || 939.56);
+    const storeRate = getStoreRate();
 
     grid.innerHTML = prods.map(p => {
-      const priceUSD = getPublicBcvPrice(p.precioUSD);
-      const priceBs = priceUSD * rate;
+      const baseUSD = getPublicPrice(p.precioUSD);
+      const priceBs = Math.round(baseUSD * storeRate * 100) / 100;
       const isFeatured = p.destacado === 'SI';
       const selectedColorIdx = getEffectiveSelectedToneIdx(p);
       const selectedColor = (selectedColorIdx >= 0 && p.colores && p.colores[selectedColorIdx]) ? p.colores[selectedColorIdx] : null;
@@ -1984,11 +1979,8 @@
             ` : ''}
 
             <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${p.id}', true); } else { window.YoloApp.openProductLightbox('${p.id}'); }" title="">
-              <div class="price-usd-group">
-                <span class="price-usd">$${priceUSD.toFixed(2)}</span>
-                <span class="price-bcv-tag">BCV</span>
-              </div>
-              <span class="price-bs">Bs. ${priceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <span class="price-bs-primary">${formatBsVE(priceBs)}</span>
+              <span class="price-usd-ref">${formatRefUsd(baseUSD)}</span>
             </div>
 
             <div class="product-card-actions-wrapper ${isOutOfStock ? 'is-sold-out-actions' : ''}">
@@ -2120,9 +2112,8 @@
     }
     lightboxState.currentIdx = startIdx;
 
-    const rate = Number(state.config.rateBCV || 939.56);
-    const priceUSD = getPublicBcvPrice(prod.precioUSD);
-    const priceBs = priceUSD * rate;
+    const baseUSD = getPublicPrice(prod.precioUSD);
+    const priceBs = calcPriceBs(baseUSD);
     const isOutOfStock = Number(prod.stockActual || 0) <= 0;
 
     const setEl = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
@@ -2131,8 +2122,8 @@
     setEl('plb-sku', prod.sku ? `SKU: ${prod.sku}` : '');
     setEl('plb-title', prod.nombre || '');
     setEl('plb-desc', prod.descripcion || 'Insumo profesional seleccionado por Tiendas Yolo®.');
-    setEl('plb-price-usd', `$${priceUSD.toFixed(2)}`);
-    setEl('plb-price-bs', `Bs. ${priceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    setEl('plb-price-bs', formatBsVE(priceBs));
+    setEl('plb-price-usd', formatRefUsd(baseUSD));
     setEl('plb-qty-val', String(lightboxState.qty));
 
     // Render miniaturas
@@ -2245,9 +2236,10 @@
         if (!lightboxState.prodId) return;
         const prod = state.products.find(p => p.id === lightboxState.prodId);
         if (!prod) return;
-        const pubPrice = getPublicBcvPrice(prod.precioUSD);
+        const baseUSD = getPublicPrice(prod.precioUSD);
+        const priceBs = calcPriceBs(baseUSD);
         const storeUrl = new URL('./', window.location.href).href;
-        const shareText = `✨ *${prod.nombre}* — $${pubPrice.toFixed(2)} BCV en Tiendas Yolo® 🌸\nMira el catálogo aquí: ${storeUrl}`;
+        const shareText = `✨ *${prod.nombre}* — ${formatBsVE(priceBs)} (${formatRefUsd(baseUSD)}) en Tiendas Yolo® 🌸\nMira el catálogo aquí: ${storeUrl}`;
         if (navigator.share) {
           try {
             await navigator.share({ title: `${prod.nombre} | Tiendas Yolo®`, text: shareText, url: storeUrl });
@@ -2426,7 +2418,7 @@
 
     const totalQty = state.cart.reduce((sum, item) => sum + item.quantity, 0);
     const subtotalUSD = state.cart.reduce((sum, item) => sum + (item.precioUSD * item.quantity), 0);
-    const rate = Number(state.config.rateBCV || 887.30);
+    const subtotalBs = calcPriceBs(subtotalUSD);
 
     const delTypeSelect = document.getElementById('cart-delivery-type');
     const delType = delTypeSelect ? delTypeSelect.value : 'delivery-maracaibo';
@@ -2458,11 +2450,13 @@
     }
 
     const totalUSD = Math.max(0, subtotalUSD - vipDiscountUSD - cashDiscountUSD) + deliveryUSD;
-    const totalBs = totalUSD * rate;
+    const totalBs = calcPriceBs(totalUSD);
+    const vipDiscountBs = calcPriceBs(vipDiscountUSD);
+    const deliveryBs = calcPriceBs(deliveryUSD);
 
     if (counter) counter.textContent = totalQty;
     if (mCounter) mCounter.textContent = totalQty;
-    if (headerTotal) headerTotal.textContent = `$${subtotalUSD.toFixed(2)}`;
+    if (headerTotal) headerTotal.textContent = formatBsVE(subtotalBs);
 
     // Actualizar totales en el drawer
     const sSub = document.getElementById('cart-summary-subtotal');
@@ -2476,13 +2470,13 @@
     const sTotUSD = document.getElementById('cart-summary-total-usd');
     const sTotBs = document.getElementById('cart-summary-total-bs');
 
-    if (sSub) sSub.textContent = `$${subtotalUSD.toFixed(2)}`;
+    if (sSub) sSub.textContent = `${formatBsVE(subtotalBs)} (${formatRefUsd(subtotalUSD)})`;
 
     if (sVipRow && sVipDisc) {
       if (isVIP && vipDiscountUSD > 0) {
         sVipRow.style.display = 'flex';
         if (sVipPct) sVipPct.textContent = `${vipDiscountPct}%`;
-        sVipDisc.textContent = `-$${vipDiscountUSD.toFixed(2)}`;
+        sVipDisc.textContent = `-${formatBsVE(vipDiscountBs)} (-$${vipDiscountUSD.toFixed(2)})`;
       } else {
         sVipRow.style.display = 'none';
       }
@@ -2506,12 +2500,12 @@
         sDel.textContent = "Cobro a Destino (MRW / Tealca / Zoom)";
         sDel.className = "font-bold";
       } else {
-        sDel.textContent = `$${deliveryUSD.toFixed(2)}${state.deliveryDistanceKm ? ` (${state.deliveryDistanceKm} km)` : ''}`;
+        sDel.textContent = `${formatBsVE(deliveryBs)} (${formatRefUsd(deliveryUSD)})${state.deliveryDistanceKm ? ` · ${state.deliveryDistanceKm} km` : ''}`;
         sDel.className = "font-bold";
       }
     }
-    if (sTotUSD) sTotUSD.textContent = `$${totalUSD.toFixed(2)}`;
-    if (sTotBs) sTotBs.textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (sTotBs) sTotBs.textContent = formatBsVE(totalBs);
+    if (sTotUSD) sTotUSD.textContent = formatRefUsd(totalUSD);
 
     // Renderizar lista en el drawer
     if (list) {
@@ -2525,15 +2519,17 @@
         `;
       } else {
         list.innerHTML = state.cart.map((item, idx) => {
+          const itemUnitBs = calcPriceBs(item.precioUSD);
           const itemTotalUSD = item.precioUSD * item.quantity;
+          const itemTotalBs = calcPriceBs(itemTotalUSD);
           const imgSrc = resolveImgPath(item.imagenURL || 'logo-yolo.png');
           return `
             <div class="cart-item-row">
               <img src="${imgSrc}" alt="${item.nombre}" class="cart-item-thumb" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
               <div class="cart-item-info">
                 <strong class="cart-item-name">${item.nombre}</strong>
-                <span class="cart-item-price">$${item.precioUSD.toFixed(2)} c/u</span>
-                <span class="cart-item-subtotal">Total: $${itemTotalUSD.toFixed(2)}</span>
+                <span class="cart-item-price">${formatBsVE(itemUnitBs)} c/u · ${formatRefUsd(item.precioUSD)}</span>
+                <span class="cart-item-subtotal">Total: ${formatBsVE(itemTotalBs)} (${formatRefUsd(itemTotalUSD)})</span>
               </div>
               <div class="cart-item-actions">
                 <div class="card-qty-stepper compact">
@@ -2641,8 +2637,8 @@
     const cashDiscountUSD = 0;
 
     const totalUSD = Math.max(0, subtotalUSD - vipDiscountUSD - cashDiscountUSD) + deliveryUSD;
-    const rate = Number(state.config.rateBCV || 887.30);
-    const totalBs = totalUSD * rate;
+    const rate = getStoreRate();
+    const totalBs = calcPriceBs(totalUSD);
     const coordsVal = document.getElementById('cart-delivery-coords') ? document.getElementById('cart-delivery-coords').value.trim() : '';
 
     state.currentPaymentOrder = {
@@ -2663,26 +2659,22 @@
       cashDiscountUSD: cashDiscountUSD,
       deliveryUSD: deliveryUSD,
       totalUSD: totalUSD,
+      rateStore: rate,
       rateBCV: rate,
       totalBs: totalBs,
       paymentMethod: payMethodCart
     };
 
-    // Actualizar modal de pagos con totales dinámicos
-    document.getElementById('pay-modal-usd').textContent = `$${totalUSD.toFixed(2)}`;
-    document.getElementById('pay-modal-bs').textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    // Actualizar modal de pagos con totales dinámicos (Bolívares primero + Ref. USD)
+    document.getElementById('pay-modal-bs').textContent = formatBsVE(totalBs);
+    document.getElementById('pay-modal-usd').textContent = formatRefUsd(totalUSD);
     const copyPmBs = document.getElementById('copy-pm-bs');
-    if (copyPmBs) copyPmBs.textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (copyPmBs) copyPmBs.textContent = formatBsVE(totalBs);
 
     const rateNoteEl = document.getElementById('pay-modal-rate-note');
     if (rateNoteEl) {
-      if (isCashBenefit && cashDiscountUSD > 0) {
-        rateNoteEl.innerHTML = `🎉 ¡Descuento de <strong>$${cashDiscountUSD.toFixed(2)}</strong> aplicado por pago en Divisas / Binance!`;
-        rateNoteEl.style.color = '#15803d';
-      } else {
-        rateNoteEl.textContent = `Tasa Oficial BCV: Bs. ${rate.toFixed(2)} / $`;
-        rateNoteEl.style.color = '';
-      }
+      rateNoteEl.textContent = 'Pago Móvil / Transferencia en Bs.';
+      rateNoteEl.style.color = '';
     }
 
     // Cargar cuentas bancarias personalizadas por el administrador
@@ -2708,35 +2700,25 @@
     const subtotal = state.currentPaymentOrder.subtotalUSD || 0;
     const vipDisc = state.currentPaymentOrder.vipDiscountUSD || 0;
     const del = state.currentPaymentOrder.deliveryUSD || 0;
-    const rate = Number(state.config.rateBCV || 887.30);
-    const cashDiscountPct = 0;
-
-    const isCashBenefit = false;
-    const cashDisc = 0;
-    const totalUSD = Math.max(0, subtotal - vipDisc - cashDisc) + del;
-    const totalBs = totalUSD * rate;
+    const totalUSD = Math.max(0, subtotal - vipDisc) + del;
+    const totalBs = calcPriceBs(totalUSD);
 
     state.currentPaymentOrder.totalUSD = totalUSD;
     state.currentPaymentOrder.totalBs = totalBs;
-    state.currentPaymentOrder.cashDiscountUSD = cashDisc;
-    state.currentPaymentOrder.cashDiscountPercent = isCashBenefit ? cashDiscountPct : 0;
+    state.currentPaymentOrder.cashDiscountUSD = 0;
+    state.currentPaymentOrder.cashDiscountPercent = 0;
     state.currentPaymentOrder.paymentMethod = method;
 
     const usdEl = document.getElementById('pay-modal-usd');
     const bsEl = document.getElementById('pay-modal-bs');
     const noteEl = document.getElementById('pay-modal-rate-note');
     const copyPmBs = document.getElementById('copy-pm-bs');
-    if (usdEl) usdEl.textContent = `$${totalUSD.toFixed(2)}`;
-    if (bsEl) bsEl.textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    if (copyPmBs) copyPmBs.textContent = `Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (bsEl) bsEl.textContent = formatBsVE(totalBs);
+    if (usdEl) usdEl.textContent = formatRefUsd(totalUSD);
+    if (copyPmBs) copyPmBs.textContent = formatBsVE(totalBs);
     if (noteEl) {
-      if (isCashBenefit) {
-        noteEl.innerHTML = `🎉 ¡Descuento de <strong>$${cashDisc.toFixed(2)}</strong> aplicado por pago en Divisas / Binance!`;
-        noteEl.style.color = '#15803d';
-      } else {
-        noteEl.textContent = `Tasa Oficial BCV: Bs. ${rate.toFixed(2)} / $`;
-        noteEl.style.color = '';
-      }
+      noteEl.textContent = 'Pago Móvil / Transferencia en Bs.';
+      noteEl.style.color = '';
     }
   }
 
@@ -2876,8 +2858,9 @@
   // ============================================================================
   function renderDeliveryNote(order) {
     if (!order) return;
-    const rate = Number(order.rateBCV || state.config.rateBCV || 887.30);
-    const totalBs = Number(order.totalBs || (order.totalUSD * rate));
+    const rate = Number(order.rateStore || order.rateBCV || getStoreRate());
+    const totalBs = Number(order.totalBs || (Number(order.totalUSD || 0) * rate));
+    const toOrderBs = (usd) => Math.round(Number(usd || 0) * rate * 100) / 100;
 
     const setTxt = (id, val) => {
       const el = document.getElementById(id);
@@ -2904,40 +2887,38 @@
     }
     setTxt('ticket-client-address', addrText);
 
-    // Tabla de items
+    // Tabla de items (Bolívares primero + Ref. USD)
     const tbody = document.getElementById('ticket-items-tbody');
     if (tbody) {
       tbody.innerHTML = (order.items || []).map(item => {
-        const itemTot = Number(item.precioUSD) * item.quantity;
+        const unitUsd = Number(item.precioUSD || 0);
+        const itemTotUsd = unitUsd * item.quantity;
+        const unitBs = toOrderBs(unitUsd);
+        const itemTotBs = toOrderBs(itemTotUsd);
         return `
           <tr>
             <td>${item.quantity}</td>
             <td><strong>${item.nombre}</strong></td>
-            <td>$${Number(item.precioUSD).toFixed(2)}</td>
-            <td><strong>$${itemTot.toFixed(2)}</strong></td>
+            <td>${formatBsVE(unitBs)}<div style="font-size:0.72em; opacity:0.75;">${formatRefUsd(unitUsd)}</div></td>
+            <td><strong>${formatBsVE(itemTotBs)}</strong><div style="font-size:0.72em; opacity:0.75;">${formatRefUsd(itemTotUsd)}</div></td>
           </tr>
         `;
       }).join('');
     }
 
-    setTxt('ticket-subtotal-usd', `$${Number(order.subtotalUSD || 0).toFixed(2)}`);
+    const subtotalUsdVal = Number(order.subtotalUSD || 0);
+    setTxt('ticket-subtotal-usd', `${formatBsVE(toOrderBs(subtotalUsdVal))} (${formatRefUsd(subtotalUsdVal)})`);
 
-    // Descuento divisas o VIP si aplica
+    // Descuento VIP si aplica
     const discountRow = document.getElementById('ticket-discount-row');
     const totalDiscountUSD = (Number(order.vipDiscountUSD) || 0) + (Number(order.cashDiscountUSD) || 0);
     if (discountRow) {
       if (totalDiscountUSD > 0) {
         discountRow.style.display = 'flex';
-        let discLabel = "Ahorro / Descuento:";
-        if (order.cashDiscountUSD > 0 && order.cashDiscountPercent > 0) {
-          discLabel = `Ahorro Divisas (-${order.cashDiscountPercent}%):`;
-        } else if (order.vipDiscountUSD > 0) {
-          discLabel = `Descuento Club Manicurista:`;
-        }
         const lblEl = document.getElementById('ticket-discount-label');
-        if (lblEl) lblEl.textContent = discLabel;
+        if (lblEl) lblEl.textContent = 'Descuento Club Manicurista:';
         const valEl = document.getElementById('ticket-discount-usd');
-        if (valEl) valEl.textContent = `-$${totalDiscountUSD.toFixed(2)}`;
+        if (valEl) valEl.textContent = `-${formatBsVE(toOrderBs(totalDiscountUSD))} (-$${totalDiscountUSD.toFixed(2)})`;
       } else {
         discountRow.style.display = 'none';
       }
@@ -2952,13 +2933,14 @@
         delEl.textContent = "Cobro a Destino (Nacional)";
         delEl.className = "font-bold";
       } else {
-        delEl.textContent = `$${Number(order.deliveryUSD || 0).toFixed(2)}${order.deliveryKm ? ` (${order.deliveryKm} km)` : ''}`;
+        const delUsdVal = Number(order.deliveryUSD || 0);
+        delEl.textContent = `${formatBsVE(toOrderBs(delUsdVal))} (${formatRefUsd(delUsdVal)})${order.deliveryKm ? ` · ${order.deliveryKm} km` : ''}`;
         delEl.className = "font-bold";
       }
     }
 
-    setTxt('ticket-total-usd', `$${Number(order.totalUSD || 0).toFixed(2)}`);
-    setTxt('ticket-total-bs', `(Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`);
+    setTxt('ticket-total-bs', formatBsVE(totalBs));
+    setTxt('ticket-total-usd', `(${formatRefUsd(order.totalUSD || 0)})`);
 
     setTxt('ticket-pay-method', order.paymentMethod || 'Pago Móvil');
     setTxt('ticket-pay-bank', order.paymentBank || 'Banesco');
@@ -2979,15 +2961,16 @@
     const waBtn = document.getElementById('btn-wa-delivery-note');
     if (waBtn) {
       waBtn.onclick = () => {
+        const delUsdVal = Number(order.deliveryUSD || 0);
         const delText = order.deliveryType === 'retiro-personal' 
           ? 'Retiro Personal (Sin Costo)' 
           : (order.deliveryType === 'envio-nacional' 
             ? 'Envío Nacional (Cobro a Destino)' 
-            : `$${Number(order.deliveryUSD || 0).toFixed(2)}${order.deliveryKm ? ` (${order.deliveryKm} km)` : ''}`);
+            : `${formatBsVE(toOrderBs(delUsdVal))} (${formatRefUsd(delUsdVal)})${order.deliveryKm ? ` · ${order.deliveryKm} km` : ''}`);
 
-        const discountLine = (order.cashDiscountUSD > 0) 
-          ? `💵 *Ahorro Divisas (-${order.cashDiscountPercent}%):* -$${Number(order.cashDiscountUSD).toFixed(2)}\n`
-          : (order.vipDiscountUSD > 0 ? `🌟 *Ahorro VIP:* -$${Number(order.vipDiscountUSD).toFixed(2)}\n` : '');
+        const discountLine = (order.vipDiscountUSD > 0)
+          ? `🌟 *Ahorro VIP:* -${formatBsVE(toOrderBs(order.vipDiscountUSD))} (-$${Number(order.vipDiscountUSD).toFixed(2)})\n`
+          : '';
 
         const text =
           `🧾 *TIENDAS YOLO® — NOTA DE ENTREGA REGISTRADA*\n` +
@@ -3001,11 +2984,14 @@
           `${order.deliveryCoords ? `🗺️ *GPS:* https://maps.google.com/?q=${order.deliveryCoords.replace(/\s+/g, '')}\n` : ''}` +
           `💳 *Pago:* ${order.paymentMethod} (Ref: ${order.paymentRef || 'S/R'})\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `📦 *Insumos:*\n${(order.items || []).map(i => `• ${i.quantity}x ${i.nombre} ($${(i.precioUSD * i.quantity).toFixed(2)})`).join('\n')}\n` +
+          `📦 *Insumos:*\n${(order.items || []).map(i => {
+            const totUsd = Number(i.precioUSD || 0) * i.quantity;
+            return `• ${i.quantity}x ${i.nombre} (${formatBsVE(toOrderBs(totUsd))} · ${formatRefUsd(totUsd)})`;
+          }).join('\n')}\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
           `${discountLine}` +
           `🚚 *Delivery:* ${delText}\n` +
-          `💎 *TOTAL PAGADO:* $${Number(order.totalUSD).toFixed(2)} (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
+          `💎 *TOTAL PAGADO:* ${formatBsVE(totalBs)} (${formatRefUsd(order.totalUSD)})\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
           `✨ _¡Gracias por preferir a Tiendas Yolo®!_`;
 
@@ -3035,7 +3021,7 @@
         referenciaPago: order.paymentRef || order.authCode,
         items: (order.items || []).map(i => `${i.quantity}x ${i.nombre} ($${i.precioUSD})`).join('; '),
         subtotalUSD: order.subtotalUSD,
-        tasaBs: state.config.rateBCV,
+        tasaBs: getStoreRate(),
         totalUSD: order.totalUSD,
         totalBs: order.totalBs,
         estado: "Confirmado",
@@ -3100,11 +3086,11 @@
     }
 
     const subtotalUSD = items.reduce((sum, item) => sum + (Number(item.precioUSD) * item.quantity), 0);
-    const rate = Number(state.config.rateBCV || 887.30);
-    const subtotalBs = subtotalUSD * rate;
+    const subtotalBs = calcPriceBs(subtotalUSD);
     const deliveryUSD = state.deliveryDistanceKm ? getDeliveryFeeByKm(state.deliveryDistanceKm) : 2.50;
+    const deliveryBs = calcPriceBs(deliveryUSD);
     const grandUSD = subtotalUSD + deliveryUSD;
-    const grandBs = grandUSD * rate;
+    const grandBs = calcPriceBs(grandUSD);
 
     const cNameEl = document.getElementById('cart-client-name');
     const cPhoneEl = document.getElementById('cart-client-phone');
@@ -3121,7 +3107,7 @@
 
     document.getElementById('print-quote-id').textContent = quoteId;
     document.getElementById('print-quote-date').textContent = today;
-    document.getElementById('print-quote-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
+    document.getElementById('print-quote-rate').textContent = 'Bolívares (Bs.) y Ref. $';
     document.getElementById('print-client-name').textContent = clientName;
     document.getElementById('print-client-phone').textContent = clientPhone;
     document.getElementById('print-client-salon').textContent = clientSalon;
@@ -3129,26 +3115,28 @@
 
     const tbody = document.getElementById('print-quote-items-body');
     tbody.innerHTML = items.map(item => {
-      const itemTotUSD = Number(item.precioUSD) * item.quantity;
-      const itemTotBs = itemTotUSD * rate;
+      const unitUsd = Number(item.precioUSD || 0);
+      const unitBs = calcPriceBs(unitUsd);
+      const itemTotUSD = unitUsd * item.quantity;
+      const itemTotBs = calcPriceBs(itemTotUSD);
       return `
         <tr>
           <td>${item.quantity}</td>
           <td><strong>${item.nombre}</strong></td>
-          <td>$${Number(item.precioUSD).toFixed(2)}</td>
-          <td><strong>$${itemTotUSD.toFixed(2)}</strong></td>
-          <td>Bs. ${itemTotBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>${formatBsVE(unitBs)}</td>
+          <td><strong>${formatBsVE(itemTotBs)}</strong></td>
+          <td>${formatRefUsd(itemTotUSD)}</td>
         </tr>
       `;
     }).join('');
 
-    document.getElementById('print-quote-subtotal-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
-    document.getElementById('print-quote-subtotal-bs').textContent = `Bs. ${subtotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(subtotalBs);
+    document.getElementById('print-quote-subtotal-usd').textContent = formatRefUsd(subtotalUSD);
     document.getElementById('print-quote-delivery-status').textContent = state.deliveryDistanceKm 
-      ? `$${deliveryUSD.toFixed(2)} (${state.deliveryDistanceKm} km)` 
-      : `$${deliveryUSD.toFixed(2)} (Tarifa según destino)`;
-    document.getElementById('print-quote-grand-usd').textContent = `$${grandUSD.toFixed(2)}`;
-    document.getElementById('print-quote-grand-bs').textContent = `Bs. ${grandBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      ? `${formatBsVE(deliveryBs)} (${formatRefUsd(deliveryUSD)} · ${state.deliveryDistanceKm} km)` 
+      : `${formatBsVE(deliveryBs)} (${formatRefUsd(deliveryUSD)} · según destino)`;
+    document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandBs);
+    document.getElementById('print-quote-grand-usd').textContent = formatRefUsd(grandUSD);
 
     const quoteObj = {
       id: quoteId,
@@ -3425,17 +3413,20 @@
       if (mergedOrders.length === 0) {
         historyList.innerHTML = `<p style="color:var(--text-muted); font-size:0.8rem;">Aún no tienes notas de entrega registradas.</p>`;
       } else {
-        historyList.innerHTML = mergedOrders.map(o => `
+        historyList.innerHTML = mergedOrders.map(o => {
+          const histBs = Number(o.totalBs || calcPriceBs(o.totalUSD || 0));
+          return `
           <div class="order-history-card">
             <div class="history-card-info">
-              <strong>${escapeHtmlInline(o.id)} • $${Number(o.totalUSD || 0).toFixed(2)}</strong>
+              <strong>${escapeHtmlInline(o.id)} • ${formatBsVE(histBs)} (${formatRefUsd(o.totalUSD || 0)})</strong>
               <span>${escapeHtmlInline(o.date || '')} • ${escapeHtmlInline(o.paymentMethod || '')}${o.estado ? ' · ' + escapeHtmlInline(o.estado) : ''}</span>
             </div>
             ${o.hasLocalTicket
               ? `<button class="btn-history-view" onclick="window.YoloApp.viewPastTicket('${escapeHtmlInline(o.id)}')">Ver Ticket</button>`
               : `<span style="font-size:0.72rem; font-weight:700; color:var(--ty-primary-dark); background:var(--bg-subtle); padding:4px 9px; border-radius:999px;">☁️ Nube</span>`}
           </div>
-        `).join('');
+        `;
+        }).join('');
       }
     } else {
       formView.style.display = 'block';
@@ -4482,8 +4473,8 @@
         renderColorFilterBar();
         renderProducts();
         updateCartUI();
-        const pubBcv = getPublicBcvPrice(res.data.product.precioUSD);
-        showToast(`☁️ ¡"${name}" guardado en la nube! Público: $${pubBcv.toFixed(2)} BCV`, "success");
+        const savedBase = getPublicPrice(res.data.product.precioUSD);
+        showToast(`☁️ ¡"${name}" guardado en la nube! Público: ${formatBsVE(calcPriceBs(savedBase))} (${formatRefUsd(savedBase)})`, "success");
       } else {
         showToast(`💾 Guardado local (${finalSku}). Verifica conexión con Google Sheets.`, "info");
       }
@@ -4794,11 +4785,10 @@
         const km = calculateDistanceKm(STORE_LOCATION.lat, STORE_LOCATION.lng, coords.lat, coords.lng);
         state.deliveryDistanceKm = km;
         const fee = getDeliveryFeeByKm(km);
-        const rate = Number(state.config.rateBCV || 887.30);
-        const feeBs = fee * rate;
+        const feeBs = calcPriceBs(fee);
 
         if (badgeGpsText) {
-          badgeGpsText.innerHTML = `🚗 <strong>${km} km</strong> (Ruta vial Maracaibo) — Delivery: <strong>$${fee.toFixed(2)}</strong> (Bs. ${feeBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+          badgeGpsText.innerHTML = `🚗 <strong>${km} km</strong> (Ruta vial Maracaibo) — Delivery: <strong>${formatBsVE(feeBs)}</strong> (${formatRefUsd(fee)})`;
         }
       } else if (isShortGoogleMapsUrl(val)) {
         if (badgeGpsText) {
@@ -4894,7 +4884,7 @@
         const coords = document.getElementById('cart-delivery-coords') ? document.getElementById('cart-delivery-coords').value.trim() : '';
 
         const subtotal = state.cart.reduce((s, i) => s + (i.precioUSD * i.quantity), 0);
-        const rate = Number(state.config.rateBCV || 887.30);
+        const subtotalBs = calcPriceBs(subtotal);
         
         let deliveryFee = 0;
         let deliveryLabel = '';
@@ -4906,11 +4896,11 @@
           deliveryLabel = 'Envío Nacional (Cobro en Destino MRW/Tealca/Zoom)';
         } else {
           deliveryFee = getDeliveryFeeByKm(state.deliveryDistanceKm);
-          deliveryLabel = `$${deliveryFee.toFixed(2)} ($0.50/km desde Urb. El Trébol)`;
+          deliveryLabel = `${formatBsVE(calcPriceBs(deliveryFee))} (${formatRefUsd(deliveryFee)} · desde Urb. El Trébol)`;
         }
 
         const grandTotal = subtotal + deliveryFee;
-        const grandTotalBs = grandTotal * rate;
+        const grandTotalBs = calcPriceBs(grandTotal);
 
         const text =
           `✨ *TIENDAS YOLO® — NUEVO PEDIDO DE INSUMOS* ✨
@@ -4921,11 +4911,14 @@ ${salon ? `🏪 *Salón:* ${salon}\n` : ''}📍 *Entrega:* ${address} (${delType
 ${state.deliveryDistanceKm ? `🛵 *Distancia GPS:* ${state.deliveryDistanceKm} km desde Urb. El Trébol\n` : ''}${coords ? `🗺️ *Ubicación Maps:* https://maps.google.com/?q=${coords.replace(/\s+/g, '')}\n` : ''}💳 *Método de Pago:* ${method}
 ━━━━━━━━━━━━━━━━━━━━
 📦 *INSUMOS SOLICITADOS:*
-${state.cart.map(i => `• ${i.quantity}x ${i.nombre} ($${(i.precioUSD * i.quantity).toFixed(2)})`).join('\n')}
+${state.cart.map(i => {
+  const lineUsd = i.precioUSD * i.quantity;
+  return `• ${i.quantity}x ${i.nombre} (${formatBsVE(calcPriceBs(lineUsd))} · ${formatRefUsd(lineUsd)})`;
+}).join('\n')}
 ━━━━━━━━━━━━━━━━━━━━
-💵 *Subtotal:* $${subtotal.toFixed(2)}
+💵 *Subtotal:* ${formatBsVE(subtotalBs)} (${formatRefUsd(subtotal)})
 🚚 *Delivery:* ${deliveryLabel}
-💎 *TOTAL A PAGAR:* $${grandTotal.toFixed(2)} (Bs. ${grandTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+💎 *TOTAL A PAGAR:* ${formatBsVE(grandTotalBs)} (${formatRefUsd(grandTotal)})
 ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━━━━━━━━━━
 ✨ _¡Gracias por preferir a Tiendas Yolo®!_`;
 
@@ -4944,7 +4937,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         const client = document.getElementById('print-client-name').textContent;
         const total = document.getElementById('print-quote-grand-usd').textContent;
         const totalBs = document.getElementById('print-quote-grand-bs').textContent;
-        const text = `✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${id}\n👤 *Para:* ${client}\n💎 *TOTAL:* ${total} (${totalBs})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`;
+        const text = `✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${id}\n👤 *Para:* ${client}\n💎 *TOTAL:* ${totalBs} (${total})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`;
         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
       });
     }
@@ -5159,14 +5152,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       });
     }
 
-    // 13. Tasa del Día interactiva (BCV en vivo)
-    const rateTicker = document.getElementById('rate-ticker-box');
-    if (rateTicker) {
-      rateTicker.addEventListener('click', () => {
-        fetchLiveBcvRate();
-        showToast("🔄 Consultando tasa oficial del BCV en tiempo real...", "info");
-      });
-    }
+    // 13. Tasa pública retirada en v36 (precios en Bs. con Tasa Tienda + Ref. USD)
 
     // 14. Modales: Cerrar al hacer clic en [data-close-modal]
     document.querySelectorAll('[data-close-modal]').forEach(btn => {
@@ -5383,11 +5369,11 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
 
     if (lblZone) lblZone.textContent = '📍 Ubicación: Selecciona una zona o ingresa tu enlace GPS';
     if (lblDist) lblDist.textContent = '-- km';
-    if (lblCostUSD) {
-      lblCostUSD.textContent = '$0.00';
-      lblCostUSD.style.color = 'var(--text-muted)';
+    if (lblCostBs) {
+      lblCostBs.textContent = 'Bs. 0,00';
+      lblCostBs.style.color = 'var(--text-muted)';
     }
-    if (lblCostBs) lblCostBs.textContent = 'Bs. 0.00';
+    if (lblCostUSD) lblCostUSD.textContent = 'Ref. $0.00';
   }
 
   function openGpsCalculatorModal() {
@@ -5409,8 +5395,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
   function updateGpsCalculationDisplay(km, zoneName = 'Ubicación seleccionada') {
     state.deliveryDistanceKm = parseFloat(km.toFixed(1));
     const feeUSD = getDeliveryFeeByKm(km);
-    const rate = Number(state.config.rateBCV || 887.30);
-    const feeBs = feeUSD * rate;
+    const feeBs = calcPriceBs(feeUSD);
 
     const lblZone = document.getElementById('gps-zone-label');
     const lblDist = document.getElementById('gps-dist-km');
@@ -5420,12 +5405,12 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     if (lblZone) lblZone.textContent = `📍 Ubicación: ${zoneName}`;
     if (lblDist) lblDist.textContent = `${km.toFixed(1)} km (Ruta)`;
 
-    if (lblCostUSD) {
-      lblCostUSD.textContent = `$${feeUSD.toFixed(2)}`;
-      lblCostUSD.style.color = "var(--ty-primary)";
-    }
     if (lblCostBs) {
-      lblCostBs.textContent = `Bs. ${feeBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      lblCostBs.textContent = formatBsVE(feeBs);
+      lblCostBs.style.color = "var(--ty-primary)";
+    }
+    if (lblCostUSD) {
+      lblCostUSD.textContent = formatRefUsd(feeUSD);
     }
   }
 
