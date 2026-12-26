@@ -14,9 +14,14 @@
   const PROFILE_STORAGE_KEY = 'TY_CLIENT_PROFILE_V1';
   const CLIENT_SESSION_KEY = 'TY_CLIENT_SESSION_V1';
   const EDITS_STORAGE_KEY = 'TY_LANDING_EDITS_V1';
-  const DEFAULT_USER_PINS = { carlos: '1234', iyasely: '1234', moises: '2026' };
+  const ADMIN_AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
+  const ADMIN_CLOUD_ACTIONS = new Set([
+    'save_landing_edits', 'save_product', 'delete_product',
+    'upload_photo', 'delete_photo', 'update_config', 'auth_verify', 'save_client'
+  ]);
 
-  // SHA-256 síncrono ligero para validar PINs por usuario sin exponer claves en texto plano
+  // SHA-256 ligero únicamente para retrocompatibilidad de cuentas de clienta (Club Manicurista)
+  // Cero PINs administrativos ni validación de admin en el navegador (v38.0 Security Hardened)
   function sha256Hex(str) {
     const utf8 = unescape(encodeURIComponent(String(str)));
     const rightRotate = (v, amt) => (v >>> amt) | (v << (32 - amt));
@@ -79,28 +84,48 @@
     return out;
   }
 
-  function normalizePinUserId(uid) {
-    const k = String(uid || 'iyasely').toLowerCase().trim();
-    if (k === 'yaceli') return 'iyasely';
-    return (k === 'carlos' || k === 'iyasely' || k === 'moises') ? k : 'iyasely';
-  }
-
-  function hashUserPin(userId, rawPin) {
-    const uid = normalizePinUserId(userId);
-    return 'sha256:' + sha256Hex(`TY_YOLO_PIN_V23:${uid}:${String(rawPin || '').trim()}`);
-  }
-
-  function verifyUserPinLocal(userId, enteredPin) {
-    const uid = normalizePinUserId(userId);
-    const cleanPin = String(enteredPin || '').trim();
-    if (!cleanPin) return false;
-    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
-      ? state.config.userPinHashes
-      : {};
-    if (hashes[uid]) {
-      return hashUserPin(uid, cleanPin) === hashes[uid];
+  function getEditorAuthToken() {
+    try {
+      return String(sessionStorage.getItem(ADMIN_AUTH_TOKEN_KEY) || '').trim();
+    } catch (e) {
+      return '';
     }
-    return cleanPin === DEFAULT_USER_PINS[uid];
+  }
+
+  function clearEditorAuthSession() {
+    try {
+      sessionStorage.removeItem('TY_ADMIN_AUTH');
+      sessionStorage.removeItem(ADMIN_AUTH_TOKEN_KEY);
+      localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
+    } catch (e) {}
+  }
+
+  function sanitizeLandingPlainText(rawVal) {
+    let s = String(rawVal === undefined || rawVal === null ? '' : rawVal);
+    s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    s = s.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+    s = s.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '');
+    s = s.replace(/<br\s*\/?>/gi, ' ');
+    s = s.replace(/<[^>]*>/g, '');
+    s = s.replace(/javascript\s*:/gi, '');
+    s = s.replace(/vbscript\s*:/gi, '');
+    s = s.replace(/data\s*:\s*text\/html/gi, '');
+    s = s.replace(/\bon[a-z]+\s*=/gi, '');
+    s = s.replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+    return s.length > 2000 ? s.slice(0, 2000) : s;
+  }
+
+  function sanitizeCssColor(hex) {
+    const clean = String(hex || '').trim();
+    return /^#[0-9a-fA-F]{3,8}$/.test(clean) ? clean : '#d585ac';
+  }
+
+  function sanitizeUrlAttr(url) {
+    const clean = String(url || '').trim();
+    if (!clean || /^(javascript|vbscript|data:text\/html)/i.test(clean)) {
+      return 'logo-yolo.png';
+    }
+    return escapeHtmlInline(clean);
   }
 
   function syncGalleriesFallbackToCloud() {
@@ -146,13 +171,29 @@
         }
         res = await fetch(`${apiUrl}${sep}action=${encodeURIComponent(action)}${extra}&_ts=${Date.now()}`);
       } else {
+        const bodyObj = { action, data };
+        if (ADMIN_CLOUD_ACTIONS.has(action)) {
+          const adminTok = getEditorAuthToken();
+          if (adminTok) bodyObj.authToken = adminTok;
+        }
+        if (state && state.clientProfile && state.clientProfile.clientToken) {
+          bodyObj.clientToken = state.clientProfile.clientToken;
+        }
         res = await fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, data })
+          body: JSON.stringify(bodyObj)
         });
       }
       const json = await res.json();
+      if (json && !json.success && (json.code === 'AUTH_REQUIRED' || json.status === 401) && ADMIN_CLOUD_ACTIONS.has(action)) {
+        clearEditorAuthSession();
+        if (state && state.isEditMode) toggleLiveEditMode();
+        const bar = document.getElementById('editor-control-bar');
+        if (bar) bar.style.display = 'none';
+        document.body.classList.remove('admin-authorized');
+        showToast('🔒 Tu sesión de editor expiró. Ingresa nuevamente desde el Panel Administrador.', 'error');
+      }
       return json || { success: false, error: 'Respuesta vacía' };
     } catch (err) {
       console.warn(`[Cloud ${action}] error:`, err);
@@ -189,11 +230,15 @@
     }
     if (cloudData.landingEdits && typeof cloudData.landingEdits === 'object' && Object.keys(cloudData.landingEdits).length > 0) {
       try {
-        localStorage.setItem(EDITS_STORAGE_KEY, JSON.stringify(cloudData.landingEdits));
+        const safeEdits = {};
         for (const id in cloudData.landingEdits) {
+          if (!Object.prototype.hasOwnProperty.call(cloudData.landingEdits, id)) continue;
+          const cleanTxt = sanitizeLandingPlainText(cloudData.landingEdits[id]);
+          safeEdits[id] = cleanTxt;
           const el = document.getElementById(id);
-          if (el) el.innerHTML = cloudData.landingEdits[id];
+          if (el) el.textContent = cleanTxt;
         }
+        localStorage.setItem(EDITS_STORAGE_KEY, JSON.stringify(safeEdits));
       } catch (e) {}
     }
     if (cloudData.config && typeof cloudData.config === 'object') {
@@ -216,15 +261,8 @@
       if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
       if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
       if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
-      // Sincronizar hashes de PIN individuales por usuario
-      if (cc.USER_PIN_HASHES_JSON) {
-        try {
-          const parsedHashes = JSON.parse(String(cc.USER_PIN_HASHES_JSON));
-          if (parsedHashes && typeof parsedHashes === 'object') {
-            state.config.userPinHashes = parsedHashes;
-          }
-        } catch (e) {}
-      }
+      delete state.config.adminPin;
+      delete state.config.userPinHashes;
       // Sincronizar rubros / categorías personalizados desde la nube
       if (cc.CUSTOM_CATEGORIES_JSON) {
         try {
@@ -638,7 +676,6 @@
     whatsappNumber: "584146553430",
     deliveryFreeMinUSD: null,
     deliveryFlatFeeUSD: 2.50,
-    adminPin: "2026",
     paymentInfo: "Banesco (0134) | CI: V-28123456 | Telf: 0414-6553430\nBinance Pay ID: 829140291 (USDT)",
     vipClubActive: true,
     vipMinOrders: 5,
@@ -1240,7 +1277,7 @@
     const prevVal = selectedVal || sel.value;
     const cats = getAllAvailableCategories();
     sel.innerHTML = cats.map(c => {
-      const safe = c.replace(/"/g, '&quot;');
+      const safe = escapeHtmlInline(c);
       return `<option value="${safe}">${safe}</option>`;
     }).join('');
     if (prevVal && cats.includes(prevVal)) {
@@ -1371,7 +1408,8 @@
         localStorage.setItem(PROFILE_STORAGE_KEY, json);
         localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify({
           phone: payload.phone || '',
-          pinHash: payload.pinHash || '',
+          clientToken: payload.clientToken || '',
+          pinHash: payload.clientToken ? '' : (payload.pinHash || ''),
           keepSignedIn: true,
           savedAt: payload.lastLoginAt
         }));
@@ -1446,11 +1484,14 @@
     try {
       const res = await callCloudApi('client_session_sync', {
         phone: state.clientProfile.phone,
-        pinHash: state.clientProfile.pinHash || ''
+        clientToken: state.clientProfile.clientToken || '',
+        pinHash: state.clientProfile.clientToken ? '' : (state.clientProfile.pinHash || '')
       }, 'POST');
       if (res && res.success && res.data && res.data.authenticated && res.data.client) {
+        const nextTok = res.data.clientToken || state.clientProfile.clientToken || '';
         const merged = Object.assign({}, state.clientProfile, res.data.client, {
-          pinHash: state.clientProfile.pinHash || ''
+          clientToken: nextTok,
+          pinHash: nextTok ? '' : (state.clientProfile.pinHash || '')
         });
         await saveClientSessionDurable(merged, state.clientProfile.keepSignedIn !== false);
         if (Array.isArray(res.data.orders)) {
@@ -1594,9 +1635,10 @@
     categories.forEach(cat => {
       const count = state.products.filter(p => p.activo !== 'NO' && p.categoria === cat).length;
       const icon = getCategoryIcon(cat);
+      const safeCat = escapeHtmlInline(cat);
       html += `
-        <button class="category-chip ${state.activeCategory === cat ? 'active' : ''}" data-category="${cat}">
-          ${icon} ${cat} <span class="chip-count">${count}</span>
+        <button class="category-chip ${state.activeCategory === cat ? 'active' : ''}" data-category="${safeCat}">
+          ${icon} ${safeCat} <span class="chip-count">${count}</span>
         </button>
       `;
     });
@@ -1690,11 +1732,13 @@
   }
 
   function escapeHtmlInline(str) {
-    return String(str || '')
+    return String(str === undefined || str === null ? '' : str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/`/g, '&#96;');
   }
 
   function hasCustomMainPhoto(prod) {
@@ -1812,9 +1856,9 @@
       html += `
         <button type="button"
                 class="btn-filter-color-dot ${lightCls} ${isActive ? 'active' : ''}"
-                style="background-color: ${c.hex};"
-                data-color="${c.id.replace(/"/g, '&quot;')}"
-                title="${c.name.replace(/"/g, '&quot;')} (${c.count})">
+                style="background-color: ${sanitizeCssColor(c.hex)};"
+                data-color="${escapeHtmlInline(c.id)}"
+                title="${escapeHtmlInline(c.name)} (${Number(c.count || 0)})">
         </button>
       `;
     });
@@ -1935,19 +1979,25 @@
       const isOutOfStock = Number(p.stockActual || 0) <= 0;
       const totalPhotos = getProductAllPhotos(p).length;
 
+      const safeProdId = escapeHtmlInline(p.id);
+      const safeProdName = escapeHtmlInline(p.nombre);
+      const safeProdCat = escapeHtmlInline(p.categoria || 'Insumo');
+      const safeProdDesc = escapeHtmlInline(p.descripcion || '');
+      const safeImgSrc = sanitizeUrlAttr(imgSrc);
+
       return `
-        <article class="product-card ${isOutOfStock ? 'card-out-of-stock' : ''}" data-product-id="${p.id}">
+        <article class="product-card ${isOutOfStock ? 'card-out-of-stock' : ''}" data-product-id="${safeProdId}">
           
           <!-- OVERLAY DE MODO EDICIÓN DUEÑA -->
           <div class="card-edit-overlay">
-            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.openEditProduct('${p.id}')" title="Editar Producto">✏️</button>
-            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.quickChangePhoto('${p.id}')" title="Cambiar Foto (1080×1080)">🖼️</button>
-            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.deleteProduct('${p.id}')" title="Eliminar Producto">🗑️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.openEditProduct('${safeProdId}')" title="Editar Producto">✏️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.quickChangePhoto('${safeProdId}')" title="Cambiar Foto (1080×1080)">🖼️</button>
+            <button type="button" class="btn-edit-card-action" onclick="event.stopPropagation(); window.YoloApp.deleteProduct('${safeProdId}')" title="Eliminar Producto">🗑️</button>
           </div>
 
-          <div class="product-image-container" onclick="window.YoloApp.openProductLightbox('${p.id}')" title="Toca para ampliar y ver detalles">
+          <div class="product-image-container" onclick="window.YoloApp.openProductLightbox('${safeProdId}')" title="Toca para ampliar y ver detalles">
             ${(isFeatured && !isOutOfStock) ? '<span class="badge-tag featured">⭐ Destacado</span>' : ''}
-            <img src="${imgSrc}" alt="${p.nombre}" class="product-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <img src="${safeImgSrc}" alt="${safeProdName}" class="product-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
             ${isOutOfStock ? `
               <div class="sold-out-overlay" aria-hidden="true">
                 <div class="sold-out-ribbon-wrap">
@@ -1960,25 +2010,25 @@
           </div>
 
           <div class="product-details">
-            <span class="product-category">${p.categoria || 'Insumo'}</span>
-            <h4 class="product-title product-title-clickable" title="${p.nombre}" onclick="window.YoloApp.openProductLightbox('${p.id}')">${p.nombre}</h4>
-            <p class="product-desc">${p.descripcion || ''}</p>
+            <span class="product-category">${safeProdCat}</span>
+            <h4 class="product-title product-title-clickable" title="${safeProdName}" onclick="window.YoloApp.openProductLightbox('${safeProdId}')">${safeProdName}</h4>
+            <p class="product-desc">${safeProdDesc}</p>
             ${(p.colores && p.colores.length > 0) ? `
               <div class="product-swatches-row">
                 <span class="swatch-label">${selectedColor ? `Tono: <strong>${escapeHtmlInline(selectedColor.nombre)}</strong>` : `Tonos: <strong>${p.colores.length} ${p.colores.length === 1 ? 'disponible' : 'disponibles'}</strong>`}</span>
                 <div class="swatches-dots">
                   ${p.colores.map((c, idx) => `
                     <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${selectedColorIdx === idx ? 'active' : ''}" 
-                            style="background-color: ${c.hex};" 
+                            style="background-color: ${sanitizeCssColor(c.hex)};" 
                             title="${escapeHtmlInline(c.nombre)}" 
-                            onclick="window.YoloApp.selectProductColor('${p.id}', ${idx}, event)">
+                            onclick="window.YoloApp.selectProductColor('${safeProdId}', ${idx}, event)">
                     </button>
                   `).join('')}
                 </div>
               </div>
             ` : ''}
 
-            <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${p.id}', true); } else { window.YoloApp.openProductLightbox('${p.id}'); }" title="">
+            <div class="product-price-row" onclick="if (document.body.classList.contains('editor-mode-active')) { window.YoloApp.openEditProduct('${safeProdId}', true); } else { window.YoloApp.openProductLightbox('${safeProdId}'); }" title="">
               <span class="price-bs-primary">${formatBsVE(priceBs)}</span>
               <span class="price-usd-ref">${formatRefUsd(baseUSD)}</span>
             </div>
@@ -1990,11 +2040,11 @@
                 </button>
               ` : `
                 <div class="card-qty-stepper">
-                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${p.id}', -1)">-</button>
-                  <span class="stepper-val" id="stepper-val-${p.id}">${qty}</span>
-                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${p.id}', 1)">+</button>
+                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${safeProdId}', -1)">-</button>
+                  <span class="stepper-val" id="stepper-val-${safeProdId}">${qty}</span>
+                  <button type="button" class="btn-stepper" onclick="window.YoloApp.adjustCardQty('${safeProdId}', 1)">+</button>
                 </div>
-                <button class="btn-add-cart-primary" onclick="window.YoloApp.addToCart('${p.id}')">
+                <button class="btn-add-cart-primary" onclick="window.YoloApp.addToCart('${safeProdId}')">
                   <span>🛒 Agregar</span>
                 </button>
               `}
@@ -2132,9 +2182,9 @@
       if (photos.length > 1) {
         thumbsEl.style.display = 'flex';
         thumbsEl.innerHTML = photos.map((ph, idx) => `
-          <button type="button" class="plb-thumb-btn ${idx === startIdx ? 'active' : ''}" data-plb-idx="${idx}" title="${(ph.label || '').replace(/"/g, '&quot;')}">
-            <img src="${ph.resolved}" alt="${ph.label || 'Foto'}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
-            ${ph.hex ? `<span class="plb-thumb-dot" style="background:${ph.hex};"></span>` : ''}
+          <button type="button" class="plb-thumb-btn ${idx === startIdx ? 'active' : ''}" data-plb-idx="${idx}" title="${escapeHtmlInline(ph.label || '')}">
+            <img src="${sanitizeUrlAttr(ph.resolved)}" alt="${escapeHtmlInline(ph.label || 'Foto')}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            ${ph.hex ? `<span class="plb-thumb-dot" style="background:${sanitizeCssColor(ph.hex)};"></span>` : ''}
           </button>
         `).join('');
         thumbsEl.querySelectorAll('.plb-thumb-btn').forEach(btn => {
@@ -2164,8 +2214,8 @@
         }
         swDots.innerHTML = prod.colores.map((c, idx) => `
           <button type="button" class="swatch-dot ${isLightHexColor(c.hex) ? 'is-light-color' : ''} ${idx === selectedToneIdx ? 'active' : ''}"
-                  style="background-color:${c.hex};"
-                  title="${(c.nombre || '').replace(/"/g, '&quot;')}"
+                  style="background-color:${sanitizeCssColor(c.hex)};"
+                  title="${escapeHtmlInline(c.nombre || '')}"
                   data-tone-idx="${idx}"></button>
         `).join('');
         swDots.querySelectorAll('.swatch-dot').forEach(dot => {
@@ -2523,11 +2573,13 @@
           const itemTotalUSD = item.precioUSD * item.quantity;
           const itemTotalBs = calcPriceBs(itemTotalUSD);
           const imgSrc = resolveImgPath(item.imagenURL || 'logo-yolo.png');
+          const safeItemName = escapeHtmlInline(item.nombre);
+          const safeImg = sanitizeUrlAttr(imgSrc);
           return `
             <div class="cart-item-row">
-              <img src="${imgSrc}" alt="${item.nombre}" class="cart-item-thumb" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
+              <img src="${safeImg}" alt="${safeItemName}" class="cart-item-thumb" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
               <div class="cart-item-info">
-                <strong class="cart-item-name">${item.nombre}</strong>
+                <strong class="cart-item-name">${safeItemName}</strong>
                 <span class="cart-item-price">${formatBsVE(itemUnitBs)} c/u · ${formatRefUsd(item.precioUSD)}</span>
                 <span class="cart-item-subtotal">Total: ${formatBsVE(itemTotalBs)} (${formatRefUsd(itemTotalUSD)})</span>
               </div>
@@ -2796,8 +2848,8 @@
       metodoPago: method,
       voucherImg: state.tempPaymentVoucher || null,
       deliveryNavUrl: deliveryNavUrl,
-      status: 'AUTENTICADO_PAGADO',
-      estado: 'Pendiente'
+      status: 'PENDIENTE_VERIFICACION',
+      estado: 'Pendiente de verificación'
     });
 
     state.orders.unshift(completedOrder);
@@ -2817,7 +2869,7 @@
       saveClientSessionDurable(state.clientProfile, state.clientProfile.keepSignedIn !== false);
     }
 
-    // Registrar o actualizar clienta en el CRM de Tiendas Yolo para coordinar por WhatsApp
+    // Registrar o actualizar clienta localmente (en la nube lo realiza save_order en servidor de forma segura)
     saveClientToCrm({
       name: completedOrder.cliente,
       phone: completedOrder.telefono,
@@ -2827,7 +2879,7 @@
       level: (state.clientProfile && state.clientProfile.level) || '🌟 Manicurista VIP Yolo',
       ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 1,
       orderTotalUSD: Number(completedOrder.totalUSD || 0)
-    });
+    }, true);
 
     // Descontar inventario de insumos vendidos
     if (completedOrder.items && Array.isArray(completedOrder.items)) {
@@ -2897,8 +2949,8 @@
         const itemTotBs = toOrderBs(itemTotUsd);
         return `
           <tr>
-            <td>${item.quantity}</td>
-            <td><strong>${item.nombre}</strong></td>
+            <td>${Number(item.quantity || 1)}</td>
+            <td><strong>${escapeHtmlInline(item.nombre)}</strong></td>
             <td>${formatBsVE(unitBs)}<div style="font-size:0.72em; opacity:0.75;">${formatRefUsd(unitUsd)}</div></td>
             <td><strong>${formatBsVE(itemTotBs)}</strong><div style="font-size:0.72em; opacity:0.75;">${formatRefUsd(itemTotUsd)}</div></td>
           </tr>
@@ -3003,78 +3055,66 @@
     if (modal) modal.style.display = 'flex';
   }
 
-  // Sincronizador de pedidos con Google Sheets
+  // Sincronizador de pedidos con Google Sheets (v38.0: envía ítems estructurados para recálculo y verificación server-side)
   function syncOrderToSheets(order) {
-    const url = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
-    if (!url) return;
-    const payload = {
-      action: "save_order",
-      data: {
-        id: order.id,
-        fecha: order.date,
-        cliente: order.clientName,
-        telefono: order.clientPhone,
-        salon: order.clientSalon || "",
-        instagram: (state.clientProfile && state.clientProfile.instagram) || "",
-        direccion: order.clientAddress,
-        tipoEntrega: order.deliveryType,
-        modalidadEntrega: order.deliveryType,
-        deliveryCoords: order.deliveryCoords || "",
-        deliveryDistanceKm: order.deliveryKm || "",
-        metodoPago: `${order.paymentMethod}${order.paymentBank ? ' (' + order.paymentBank + ')' : ''}`,
-        referenciaPago: order.paymentRef || order.authCode,
-        referencia: order.paymentRef || order.authCode,
-        titular: order.paymentHolder || order.clientName || "",
-        items: (order.items || []).map(i => `${i.quantity}x ${i.nombre} ($${Number(i.precioUSD || 0).toFixed(2)})`).join('; '),
-        subtotalUSD: order.subtotalUSD,
-        descuentoUSD: (Number(order.vipDiscountUSD || 0) + Number(order.cashDiscountUSD || 0)),
-        deliveryUSD: Number(order.deliveryUSD || 0),
-        tasaBs: getStoreRate(),
-        totalUSD: order.totalUSD,
-        totalBs: order.totalBs,
-        estado: "Confirmado",
-        notas: `Autenticado: ${order.authCode}`
-      }
+    const structuredItems = (order.items || []).map(i => ({
+      id: String(i.id || '').trim(),
+      sku: String(i.sku || '').trim(),
+      nombre: String(i.nombre || '').trim(),
+      tono: String(i.tono || '').trim(),
+      quantity: Math.max(1, Math.floor(Number(i.quantity || 1)))
+    }));
+
+    const orderData = {
+      id: order.id,
+      fecha: order.date,
+      cliente: order.clientName,
+      telefono: order.clientPhone,
+      salon: order.clientSalon || "",
+      instagram: (state.clientProfile && state.clientProfile.instagram) || "",
+      direccion: order.clientAddress,
+      tipoEntrega: order.deliveryType,
+      modalidadEntrega: order.deliveryType,
+      deliveryCoords: order.deliveryCoords || "",
+      deliveryDistanceKm: order.deliveryKm || "",
+      metodoPago: `${order.paymentMethod}${order.paymentBank ? ' (' + order.paymentBank + ')' : ''}`,
+      referenciaPago: order.paymentRef || order.authCode,
+      referencia: order.paymentRef || order.authCode,
+      titular: order.paymentHolder || order.clientName || "",
+      items: structuredItems,
+      notas: `Autenticado: ${order.authCode}`
     };
-    try {
-      fetch(url, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "text/plain" },
-        body: JSON.stringify(payload)
-      }).catch(err => console.warn("Sync Sheets error:", err));
-    } catch (e) { }
+
+    callCloudApi('save_order', orderData, 'POST').then(res => {
+      if (res && res.success && res.data && res.data.order) {
+        const srv = res.data.order;
+        order.id = srv.ID_Pedido || order.id;
+        order.estado = srv.Estado || 'Pendiente de verificación';
+        if (Number(srv.Total_USD) > 0) order.totalUSD = Number(srv.Total_USD);
+        if (Number(srv.Total_Bs) > 0) order.totalBs = Number(srv.Total_Bs);
+        saveData();
+      }
+    }).catch(err => console.warn("Sync Sheets error:", err));
   }
 
   // Sincronizador de cotizaciones con Google Sheets
   function syncQuoteToSheets(quote) {
-    const url = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
-    if (!url) return;
-    const payload = {
-      action: "save_quote",
-      data: {
-        id: quote.id,
-        fecha: quote.date,
-        validezDias: 7,
-        cliente: quote.clientName,
-        telefono: quote.clientPhone,
-        salonAcademia: quote.clientSalon,
-        items: (quote.items || []).map(i => `${i.quantity}x ${i.nombre} ($${i.precioUSD})`).join('; '),
-        subtotalUSD: quote.subtotalUSD,
-        totalUSD: quote.subtotalUSD,
-        totalBs: quote.totalBs,
-        estado: "Emitida",
-        notas: "Cotización formal generada desde la App Tiendas Yolo"
-      }
-    };
-    try {
-      fetch(url, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "text/plain" },
-        body: JSON.stringify(payload)
-      }).catch(err => console.warn("Sync Quote Sheets error:", err));
-    } catch (e) { }
+    const structuredItems = (quote.items || []).map(i => ({
+      id: String(i.id || '').trim(),
+      sku: String(i.sku || '').trim(),
+      nombre: String(i.nombre || '').trim(),
+      quantity: Math.max(1, Math.floor(Number(i.quantity || 1)))
+    }));
+    callCloudApi('save_quote', {
+      id: quote.id,
+      fecha: quote.date,
+      validezDias: 7,
+      cliente: quote.clientName,
+      telefono: quote.clientPhone,
+      salonAcademia: quote.clientSalon,
+      items: structuredItems,
+      notas: "Cotización formal generada desde la App Tiendas Yolo"
+    }, 'POST').catch(err => console.warn("Sync Quote Sheets error:", err));
   }
 
   // ============================================================================
@@ -3129,8 +3169,8 @@
       const itemTotBs = calcPriceBs(itemTotUSD);
       return `
         <tr>
-          <td>${item.quantity}</td>
-          <td><strong>${item.nombre}</strong></td>
+          <td>${Number(item.quantity || 1)}</td>
+          <td><strong>${escapeHtmlInline(item.nombre)}</strong></td>
           <td>${formatBsVE(unitBs)}</td>
           <td><strong>${formatBsVE(itemTotBs)}</strong></td>
           <td>${formatRefUsd(itemTotUSD)}</td>
@@ -3480,11 +3520,19 @@
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '⏳ Verificando tu cuenta...'; }
 
     try {
-      // 1. Validar en la nube (Google Sheets v2.3)
-      const cloudRes = await callCloudApi('client_login', { phone: rawPhone, pinHash }, 'POST');
+      // 1. Validar en la nube (Google Sheets v3.0 PBKDF2 + Token firmado)
+      const cloudRes = await callCloudApi('client_login', { phone: rawPhone, pin: rawPin, pinHash }, 'POST');
+      if (cloudRes && (cloudRes.code === 'RATE_LIMITED' || cloudRes.status === 429)) {
+        showFeedback(false, `🛡️ ${escapeHtmlInline(cloudRes.error || 'Demasiados intentos fallidos. Espera unos minutos.')}`);
+        return;
+      }
       if (cloudRes && cloudRes.success && cloudRes.data) {
         if (cloudRes.data.authenticated && cloudRes.data.client) {
-          const profile = Object.assign({}, cloudRes.data.client, { pinHash });
+          const issuedToken = cloudRes.data.clientToken || '';
+          const profile = Object.assign({}, cloudRes.data.client, {
+            clientToken: issuedToken,
+            pinHash: issuedToken ? '' : pinHash
+          });
           if (Array.isArray(cloudRes.data.orders)) state.clientCloudOrders = cloudRes.data.orders;
           await saveClientSessionDurable(profile, keepSignedIn);
           updateClientStatusBadge();
@@ -3533,7 +3581,7 @@
           pinHash
         };
         await saveClientSessionDurable(profile, keepSignedIn);
-        saveClientToCrm(profile);
+        saveClientToCrm(profile, true);
         updateClientStatusBadge();
         autoPrefillCartFromProfile(true);
         updateCartUI();
@@ -3598,7 +3646,7 @@
         pinHash: nextPinHash
       };
 
-      // Intentar registro/actualización en nube (Code.gs v2.3)
+      // Registro/actualización en nube (Code.gs v3.0 PBKDF2 + clientToken)
       const cloudRes = await callCloudApi('client_register', {
         mode: isEditing ? 'update' : 'register',
         nombre: name,
@@ -3608,6 +3656,7 @@
         instagram,
         zonaMaracaibo: address,
         gpsCoords,
+        pin: rawPin || '',
         pinHash: nextPinHash,
         prevPinHash
       }, 'POST');
@@ -3621,12 +3670,13 @@
           return;
         }
         if (cloudRes.data.ok && cloudRes.data.client) {
-          Object.assign(profile, cloudRes.data.client, { pinHash: nextPinHash });
+          const issuedToken = cloudRes.data.clientToken || (state.clientProfile && state.clientProfile.clientToken) || '';
+          Object.assign(profile, cloudRes.data.client, {
+            clientToken: issuedToken,
+            pinHash: issuedToken ? '' : nextPinHash
+          });
           if (Array.isArray(cloudRes.data.orders)) state.clientCloudOrders = cloudRes.data.orders;
         }
-      } else {
-        // Respaldo retrocompatible para Code.gs v2.2
-        saveClientToCrm(profile);
       }
 
       await saveClientSessionDurable(profile, true);
@@ -3789,7 +3839,7 @@
     const edits = {};
     document.querySelectorAll('[data-editable="true"]').forEach(el => {
       if (el.id && !el.closest('.product-card')) {
-        edits[el.id] = el.innerHTML;
+        edits[el.id] = sanitizeLandingPlainText(el.textContent);
       }
     });
 
@@ -3839,8 +3889,9 @@
       if (saved) {
         const edits = JSON.parse(saved);
         for (let id in edits) {
+          if (!Object.prototype.hasOwnProperty.call(edits, id)) continue;
           const el = document.getElementById(id);
-          if (el) el.innerHTML = edits[id];
+          if (el) el.textContent = sanitizeLandingPlainText(edits[id]);
         }
       }
     } catch (e) { }
@@ -4065,7 +4116,7 @@
     }
     container.innerHTML = editorGalleryUrls.map((url, idx) => `
       <div class="pe-gallery-item">
-        <img src="${resolveImgPath(url)}" alt="Foto ${idx + 2}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+        <img src="${sanitizeUrlAttr(resolveImgPath(url))}" alt="Foto ${idx + 2}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
         <div class="pe-gallery-item-actions">
           <button type="button" class="pe-gallery-mini-btn" data-gal-main="${idx}" title="Usar como foto principal">⭐</button>
           <button type="button" class="pe-gallery-mini-btn del" data-gal-del="${idx}" title="Quitar foto">✕</button>
@@ -4164,21 +4215,23 @@
     const container = document.getElementById('pe-tones-container');
     if (!container) return;
 
-    const safeName = String(name || '').replace(/"/g, '&quot;');
-    const safeImg = String(imgUrl || '').replace(/"/g, '&quot;');
+    const safeName = escapeHtmlInline(name || '');
+    const safeImg = sanitizeUrlAttr(imgUrl || '');
+    const safeHex = sanitizeCssColor(hex || '#d585ac');
+    const safeThumb = sanitizeUrlAttr(resolveImgPath(imgUrl || 'logo-yolo.png'));
     const hasCustomPhoto = !!(imgUrl && imgUrl !== 'logo-yolo.png');
 
     const row = document.createElement('div');
     row.className = 'pe-tone-row';
     row.innerHTML = `
       <div class="pe-tone-row-top">
-        <input type="color" class="pe-tone-color" value="${hex || '#d585ac'}" title="Elegir color del tono">
+        <input type="color" class="pe-tone-color" value="${safeHex}" title="Elegir color del tono">
         <input type="text" class="pe-tone-name form-input" value="${safeName}" placeholder="Nombre del tono / color (ej: Rosado, Blanco, Nude)">
         <button type="button" class="btn-delete-tone" title="Eliminar tono">✕</button>
       </div>
       <div class="pe-tone-row-bottom">
         <div class="pe-tone-img-wrap">
-          <img src="${resolveImgPath(imgUrl || 'logo-yolo.png')}" alt="Tono" class="pe-tone-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+          <img src="${safeThumb}" alt="Tono" class="pe-tone-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
           <label class="pe-tone-upload-btn" title="Subir y encuadrar foto para este color">
             📷 ${hasCustomPhoto ? 'Cambiar foto' : 'Subir foto (1080×1080)'}
             <input type="file" class="pe-tone-file-input" accept="image/*" style="display:none;">
@@ -4502,22 +4555,31 @@
 
     let hasValidHandoff = false;
     let handoffAdminUrl = '';
+    let handoffToken = '';
     try {
       const rawHandoff = localStorage.getItem('TY_ADMIN_EDIT_HANDOFF');
       if (rawHandoff) {
         const parsed = JSON.parse(rawHandoff);
-        if (parsed && parsed.active && Number(parsed.exp || 0) > Date.now()) {
+        if (parsed && parsed.active && parsed.authToken && String(parsed.authToken).length > 20 && Number(parsed.exp || 0) > Date.now()) {
           hasValidHandoff = true;
+          handoffToken = String(parsed.authToken).trim();
           if (parsed.adminUrl && typeof parsed.adminUrl === 'string') {
             handoffAdminUrl = parsed.adminUrl;
           }
-        } else {
-          localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
         }
+        // Consumir y borrar el handoff de localStorage inmediatamente
+        localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
       }
     } catch (e) {}
 
-    const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true' || (wantsEditMode && hasValidHandoff);
+    if (hasValidHandoff && handoffToken) {
+      try {
+        sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
+        sessionStorage.setItem(ADMIN_AUTH_TOKEN_KEY, handoffToken);
+      } catch (e) {}
+    }
+
+    const hasSessionAuth = sessionStorage.getItem('TY_ADMIN_AUTH') === 'true' && getEditorAuthToken().length > 20;
 
     function unlockAdminFeatures() {
       document.body.classList.add('admin-authorized');
@@ -4529,10 +4591,9 @@
     }
 
     if (hasSessionAuth) {
-      if (hasValidHandoff) {
-        sessionStorage.setItem('TY_ADMIN_AUTH', 'true');
-      }
       unlockAdminFeatures();
+      // Validar token silenciosamente contra el servidor (si expiró o fue manipulado, cerrar editor)
+      callCloudApi('auth_verify', {}, 'POST').catch(() => {});
       if (wantsEditMode) {
         // Limpiar ?mode=edit de la barra de dirección para mantener URL limpia
         try {
@@ -5043,7 +5104,7 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
         if (state.isEditMode) toggleLiveEditMode();
         document.getElementById('editor-control-bar').style.display = 'none';
         document.body.classList.remove('admin-authorized');
-        try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
+        clearEditorAuthSession();
       });
     }
 
@@ -5252,7 +5313,10 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
                 if (helperEl) {
                   helperEl.style.display = 'block';
                   helperEl.style.color = '#d97706';
-                  helperEl.innerHTML = `⚠️ <strong>Enlace detectado:</strong> Si no se resuelve automáticamente, <a href="${val}" target="_blank" style="color:var(--ty-primary); font-weight:700; text-decoration:underline;">ábrelo en Maps</a> para copiar las coordenadas numéricas (ej: <code>10.5298, -71.6836</code>) o selecciona tu Parroquia arriba.`;
+                  const safeMapsHref = /^https:\/\//i.test(val) ? escapeHtmlInline(val) : '';
+                  helperEl.innerHTML = safeMapsHref
+                    ? `⚠️ <strong>Enlace detectado:</strong> Si no se resuelve automáticamente, <a href="${safeMapsHref}" target="_blank" rel="noopener noreferrer" style="color:var(--ty-primary); font-weight:700; text-decoration:underline;">ábrelo en Maps</a> para copiar las coordenadas numéricas (ej: <code>10.5298, -71.6836</code>) o selecciona tu Parroquia arriba.`
+                    : `⚠️ <strong>Enlace detectado:</strong> Copia las coordenadas numéricas desde Google Maps (ej: <code>10.5298, -71.6836</code>) o selecciona tu Parroquia arriba.`;
                 }
                 const lblZone = document.getElementById('gps-zone-label');
                 if (lblZone) lblZone.textContent = '📍 Ubicación: Selecciona tu zona arriba o ingresa coordenadas directas';
