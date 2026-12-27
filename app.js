@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.2)
+ * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.3)
  * Insumos para uñas, belleza y cuidado personal | Maracaibo, Venezuela
  * Funcionalidades: PWA, Bottom Nav, Modo Editor en Vivo, Pagos Autenticados,
  * Comprobantes en la Nube, Notas de Entrega Digitales, Club Yolo® y Cotizaciones.
@@ -290,6 +290,36 @@
       }
       if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) {
         state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
+      }
+      if (cc.TOP_ANNOUNCEMENT !== undefined && String(cc.TOP_ANNOUNCEMENT || '').trim()) {
+        const cleanAnn = sanitizeLandingPlainText(cc.TOP_ANNOUNCEMENT).slice(0, 140);
+        state.config.topAnnouncement = cleanAnn;
+        try {
+          const prevB = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
+          prevB.topAnnouncement = cleanAnn;
+          localStorage.setItem('ty_banner_settings', JSON.stringify(prevB));
+        } catch (e) {}
+        applyTopAnnouncementToDOM(cleanAnn);
+      }
+      if (cc.PAYMENT_SETTINGS_JSON) {
+        try {
+          const parsedPm = typeof cc.PAYMENT_SETTINGS_JSON === 'object'
+            ? cc.PAYMENT_SETTINGS_JSON
+            : JSON.parse(String(cc.PAYMENT_SETTINGS_JSON));
+          if (parsedPm && typeof parsedPm === 'object' && !Array.isArray(parsedPm)) {
+            const safePm = {};
+            ['pmBank', 'pmId', 'pmPhone', 'binanceId', 'binanceEmail', 'zelleEmail', 'cashNotes'].forEach(k => {
+              if (parsedPm[k] !== undefined && parsedPm[k] !== null) {
+                safePm[k] = sanitizeLandingPlainText(parsedPm[k]).slice(0, 120);
+              }
+            });
+            if (Object.keys(safePm).length > 0) {
+              state.config.paymentSettings = safePm;
+              localStorage.setItem('ty_payment_settings', JSON.stringify(safePm));
+              applyPaymentSettingsToDOM(safePm);
+            }
+          }
+        } catch (e) {}
       }
       if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
       if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
@@ -2763,16 +2793,8 @@
       rateNoteEl.style.color = '';
     }
 
-    // Cargar cuentas bancarias personalizadas por el administrador
-    try {
-      const pmSettings = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
-      const pmPhoneEl = document.getElementById('copy-pm-phone');
-      const pmIdEl = document.getElementById('copy-pm-id');
-      const binanceIdEl = document.getElementById('copy-binance-id');
-      if (pmPhoneEl && pmSettings.pmPhone) pmPhoneEl.textContent = pmSettings.pmPhone;
-      if (pmIdEl && pmSettings.pmId) pmIdEl.textContent = pmSettings.pmId;
-      if (binanceIdEl && pmSettings.binanceId) binanceIdEl.textContent = pmSettings.binanceId;
-    } catch(e) {}
+    // Cargar cuentas bancarias sincronizadas en la nube por el administrador (v38.3)
+    applyPaymentSettingsToDOM();
 
     // Cerrar carrito y abrir modal de pago
     document.getElementById('cart-drawer-modal').style.display = 'none';
@@ -3259,11 +3281,13 @@
       const itemTotBs = calcPriceBs(itemTotUSD);
       return `
         <tr>
-          <td>${Number(item.quantity || 1)}</td>
-          <td><strong>${escapeHtmlInline(item.nombre)}</strong></td>
-          <td>${formatBsVE(unitBs)}</td>
-          <td><strong>${formatBsVE(itemTotBs)}</strong></td>
-          <td>${formatRefUsd(itemTotUSD)}</td>
+          <td class="col-qty">${Number(item.quantity || 1)}</td>
+          <td class="col-desc"><strong>${escapeHtmlInline(item.nombre)}</strong></td>
+          <td class="col-unit">${formatBsVE(unitBs)}</td>
+          <td class="col-total">
+            <div><strong>${formatBsVE(itemTotBs)}</strong></div>
+            <div class="quote-ref-sub">${formatRefUsd(itemTotUSD)}</div>
+          </td>
         </tr>
       `;
     }).join('');
@@ -4897,25 +4921,7 @@
       });
     }
 
-    // Copiar datos de Pago Móvil y Binance Pay
-    const copyPmBtn = document.getElementById('btn-copy-pm');
-    if (copyPmBtn) {
-      copyPmBtn.addEventListener('click', () => {
-        const text = `Pago Móvil Banesco (0134)\nTeléfono: 0414-6553430\nCédula: V-28123456\nMonto: ${document.getElementById('copy-pm-bs').textContent}`;
-        navigator.clipboard.writeText(text).then(() => {
-          showToast("📋 ¡Datos de Pago Móvil copiados!", "success");
-        });
-      });
-    }
-
-    const copyBinanceBtn = document.getElementById('btn-copy-binance');
-    if (copyBinanceBtn) {
-      copyBinanceBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText("829140291").then(() => {
-          showToast("🟡 Pay ID de Binance copiado: 829140291 (USDT)", "success");
-        });
-      });
-    }
+    // (Copiado dinámico de Pago Móvil, Binance Pay y Zelle gestionado en listener unificado abajo)
 
     // 8. Widget Delivery por Coordenadas / GPS (Estilo Yummy)
     const btnDetectGps = document.getElementById('btn-detect-gps');
@@ -5443,14 +5449,15 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       });
     }
 
-    // Copiar datos de pago con un clic
+    // Copiar datos de pago con un clic (lee valores sincronizados en la nube v38.3)
     const btnCopyPm = document.getElementById('btn-copy-pm');
     if (btnCopyPm) {
       btnCopyPm.addEventListener('click', () => {
-        const phone = document.getElementById('copy-pm-phone') ? document.getElementById('copy-pm-phone').textContent : '04146553430';
-        const id = document.getElementById('copy-pm-id') ? document.getElementById('copy-pm-id').textContent : 'V-28123456';
-        const bs = document.getElementById('copy-pm-bs') ? document.getElementById('copy-pm-bs').textContent : '';
-        const copyText = `Pago Móvil Tiendas Yolo:\nBanco: Banesco (0134)\nTeléfono: ${phone}\nCédula: ${id}\nMonto: ${bs}`;
+        const bank = document.getElementById('copy-pm-bank-name') ? document.getElementById('copy-pm-bank-name').textContent.trim() : 'Banesco (0134)';
+        const phone = document.getElementById('copy-pm-phone') ? document.getElementById('copy-pm-phone').textContent.trim() : '04146553430';
+        const id = document.getElementById('copy-pm-id') ? document.getElementById('copy-pm-id').textContent.trim() : 'V-28123456';
+        const bs = document.getElementById('copy-pm-bs') ? document.getElementById('copy-pm-bs').textContent.trim() : '';
+        const copyText = `Pago Móvil Tiendas Yolo:\nBanco: ${bank}\nTeléfono: ${phone}\nCédula / RIF: ${id}\nMonto: ${bs}`;
         if (navigator.clipboard) {
           navigator.clipboard.writeText(copyText).then(() => {
             showToast("📋 ¡Datos de Pago Móvil copiados!", "success");
@@ -5462,10 +5469,22 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     const btnCopyBinance = document.getElementById('btn-copy-binance');
     if (btnCopyBinance) {
       btnCopyBinance.addEventListener('click', () => {
-        const binanceId = document.getElementById('copy-binance-id') ? document.getElementById('copy-binance-id').textContent : '829140291';
+        const binanceId = document.getElementById('copy-binance-id') ? document.getElementById('copy-binance-id').textContent.trim() : '829140291';
         if (navigator.clipboard) {
           navigator.clipboard.writeText(binanceId).then(() => {
-            showToast("📋 ¡Binance Pay ID copiado!", "success");
+            showToast(`🟡 Pay ID de Binance copiado: ${binanceId}`, "success");
+          });
+        }
+      });
+    }
+
+    const btnCopyZelle = document.getElementById('btn-copy-zelle');
+    if (btnCopyZelle) {
+      btnCopyZelle.addEventListener('click', () => {
+        const zelle = document.getElementById('copy-zelle-email') ? document.getElementById('copy-zelle-email').textContent.trim() : '';
+        if (zelle && navigator.clipboard) {
+          navigator.clipboard.writeText(zelle).then(() => {
+            showToast("📋 ¡Datos de Zelle copiados!", "success");
           });
         }
       });
@@ -5643,37 +5662,55 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     showToast(`✅ Ubicación (${state.deliveryDistanceKm} km) aplicada al pedido.`, "success");
   }
 
-  // Cargar personalización de banners y anuncios oficiales desde el Administrador
+  function applyTopAnnouncementToDOM(text) {
+    const clean = sanitizeLandingPlainText(text || '').slice(0, 140);
+    if (!clean) return;
+    const el = document.getElementById('top-delivery-badge');
+    if (el) el.textContent = clean;
+  }
+
+  function applyPaymentSettingsToDOM(overridePm = null) {
+    try {
+      const stored = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
+      const pmSettings = overridePm || (state.config && state.config.paymentSettings) || stored || {};
+      const bankTitleEl = document.getElementById('copy-pm-bank-title');
+      const bankNameEl = document.getElementById('copy-pm-bank-name');
+      const pmPhoneEl = document.getElementById('copy-pm-phone');
+      const pmIdEl = document.getElementById('copy-pm-id');
+      const binanceIdEl = document.getElementById('copy-binance-id');
+      const binanceEmailEl = document.getElementById('copy-binance-email');
+      const zelleCardEl = document.getElementById('bank-card-zelle');
+      const zelleEmailEl = document.getElementById('copy-zelle-email');
+      const cashNotesEl = document.getElementById('copy-cash-notes');
+
+      if (pmSettings.pmBank) {
+        if (bankNameEl) bankNameEl.textContent = pmSettings.pmBank;
+        if (bankTitleEl) bankTitleEl.textContent = `📲 PAGO MÓVIL ${String(pmSettings.pmBank).toUpperCase()}`;
+      }
+      if (pmPhoneEl && pmSettings.pmPhone) pmPhoneEl.textContent = pmSettings.pmPhone;
+      if (pmIdEl && pmSettings.pmId) pmIdEl.textContent = pmSettings.pmId;
+      if (binanceIdEl && pmSettings.binanceId) binanceIdEl.textContent = pmSettings.binanceId;
+      if (binanceEmailEl && pmSettings.binanceEmail) binanceEmailEl.textContent = pmSettings.binanceEmail;
+      if (cashNotesEl && pmSettings.cashNotes) cashNotesEl.textContent = pmSettings.cashNotes;
+      if (zelleCardEl && zelleEmailEl) {
+        const zVal = String(pmSettings.zelleEmail || '').trim();
+        if (zVal) {
+          zelleEmailEl.textContent = zVal;
+          zelleCardEl.style.display = 'block';
+        } else {
+          zelleCardEl.style.display = 'none';
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Cargar anuncio superior y cuentas bancarias oficiales sincronizadas desde la nube (v38.3)
   function loadBannerSettings() {
     try {
       const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
-      if (bSettings.heroTitle) {
-        const el = document.getElementById('txt-hero-title');
-        if (el) el.textContent = bSettings.heroTitle;
-      }
-      if (bSettings.heroDesc) {
-        const el = document.getElementById('txt-hero-desc');
-        if (el) el.textContent = bSettings.heroDesc;
-      }
-      if (bSettings.heroQuote) {
-        const el = document.getElementById('txt-hero-quote');
-        if (el) el.textContent = bSettings.heroQuote;
-      }
-      if (bSettings.topAnnouncement) {
-        const el = document.getElementById('top-delivery-badge');
-        if (el) el.textContent = bSettings.topAnnouncement;
-      }
-
-      // Aplicar imagen de fondo fotográfica del estante de insumos al Banner Hero
-      const photoEl = document.getElementById('hero-bg-photo-layer');
-      if (photoEl) {
-        const bgImg = (state.config && state.config.heroBgImage) || bSettings.heroBgImage || 'hero-banner-shelf.jpg';
-        const opacityVal = (state.config && state.config.heroBgOpacity !== undefined) 
-          ? Number(state.config.heroBgOpacity) 
-          : (bSettings.heroBgOpacity !== undefined ? Number(bSettings.heroBgOpacity) : 34);
-        photoEl.style.backgroundImage = `url('${bgImg}')`;
-        photoEl.style.opacity = Math.max(0, Math.min(100, opacityVal)) / 100;
-      }
+      const ann = (state.config && state.config.topAnnouncement) || bSettings.topAnnouncement;
+      if (ann) applyTopAnnouncementToDOM(ann);
+      applyPaymentSettingsToDOM();
     } catch(e) {}
   }
 
