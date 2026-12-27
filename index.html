@@ -4,20 +4,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Tiendas Yolo® | Catálogo Oficial & Insumos para Uñas</title>
+  <title>Tiendas Yolo® | Insumos para uñas, belleza y cuidado personal</title>
 
   <!-- SEO & Redes Sociales -->
   <meta name="description"
-    content="Tiendas Yolo - Insumos profesionales para uñas en Maracaibo. RIF: J-503390468. Esmaltes semipermanentes, geles constructores, kits, pinceles y todo para la manicurista. Delivery por GPS a $0.50/km y envíos nacionales.">
+    content="Tiendas Yolo - Insumos para uñas, belleza y cuidado personal en Maracaibo. RIF: J-503390468. Esmaltes semipermanentes, geles constructores, kits, pinceles y más. Delivery por GPS a $0.50/km y envíos nacionales.">
   <meta name="theme-color" content="#d585ac">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=38.0">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.0">
-  <link rel="manifest" href="manifest.webmanifest?v=38.0">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.2">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.2">
+  <link rel="manifest" href="manifest.webmanifest?v=38.2">
 
   <style id="ty-splash-inline-css">
     #ty-app-splash {
@@ -80,7 +80,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
     integrity="sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g"
     crossorigin="anonymous" referrerpolicy="no-referrer" />
-  <link rel="stylesheet" href="styles.css?v=20261225_v38_0">
+  <link rel="stylesheet" href="styles.css?v=20261226_v38_2">
 </head>
 
 <body class="theme-light">
@@ -218,8 +218,8 @@
           <span class="install-text">Instalar App</span>
         </button>
 
-        <!-- BOTÓN MI CUENTA / CLUB MANICURISTA -->
-        <button class="account-btn" id="btn-open-account" title="Club Manicurista & Mis Datos">
+        <!-- BOTÓN MI CUENTA / CLUB YOLO -->
+        <button class="account-btn" id="btn-open-account" title="Club Yolo® & Mis Datos">
           <span class="account-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
               stroke-linecap="round" stroke-linejoin="round">
@@ -390,7 +390,7 @@
         <div class="insu-feature-card">
           <div class="insu-feature-icon">⭐</div>
           <div class="insu-feature-content">
-            <h4>Club Manicurista</h4>
+            <h4>Club Yolo®</h4>
             <p>Acumula puntos en cada compra, accede a descuentos especiales por volumen y ofertas relámpago exclusivas.
             </p>
           </div>
@@ -411,7 +411,7 @@
       <!-- BANNER DE CIERRE WHATSAPP -->
       <div class="insu-help-cta-banner">
         <h3>¿Tienes dudas con algún tono o insumo?</h3>
-        <p>Escríbenos directamente a nuestro WhatsApp oficial y una manicurista de nuestro equipo te orientará de
+        <p>Escríbenos directamente a nuestro WhatsApp oficial y una asesora de nuestro equipo te orientará de
           inmediato.</p>
         <a href="https://wa.me/584146553430?text=Hola%20Tiendas%20Yolo%2C%20tengo%20una%20consulta%20sobre%20un%20producto"
           target="_blank" rel="noopener noreferrer" class="btn-insu-gold" style="display:inline-flex; margin:0 auto;">
@@ -547,7 +547,7 @@
           </div>
 
           <div class="form-group">
-            <label for="cart-client-name" class="form-label">Nombre de la Manicurista / Cliente: *</label>
+            <label for="cart-client-name" class="form-label">Nombre del Cliente: *</label>
             <input type="text" id="cart-client-name" class="form-input" placeholder="Ej: Valentina Morales">
           </div>
 
@@ -557,8 +557,8 @@
               <input type="tel" id="cart-client-phone" class="form-input" placeholder="0414-1234567">
             </div>
             <div class="form-group">
-              <label for="cart-client-salon" class="form-label">Nombre del Salón / Estudio:</label>
-              <input type="text" id="cart-client-salon" class="form-input" placeholder="Ej: Nails Studio Glam">
+              <label for="cart-client-salon" class="form-label">Empresa / Estudio (Opcional):</label>
+              <input type="text" id="cart-client-salon" class="form-input" placeholder="Ej: Estudio Glam / Particular">
             </div>
           </div>
 
@@ -841,12 +841,14 @@
   <!-- =================================================================== -->
   <div class="modal-overlay" id="modal-delivery-note" style="display:none;">
     <div class="modal-window delivery-note-window">
-      <div class="modal-header no-print">
-        <h3 class="modal-title">🧾 Mini Nota de Entrega Digital</h3>
-        <div class="modal-header-actions">
-          <button class="btn-primary" id="btn-print-delivery-note">🖨️ Imprimir Ticket</button>
-          <button class="btn-whatsapp-outline" id="btn-wa-delivery-note">📲 Enviar a WhatsApp</button>
-          <button class="close-modal-btn" data-close-modal="modal-delivery-note">✕</button>
+      <div class="modal-header delivery-note-header no-print">
+        <div class="delivery-note-header-top">
+          <h3 class="modal-title">🧾 Nota de Entrega Digital</h3>
+          <button type="button" class="close-modal-btn" data-close-modal="modal-delivery-note" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-header-actions delivery-note-header-actions">
+          <button type="button" class="btn-primary" id="btn-print-delivery-note">🖨️ Imprimir Ticket</button>
+          <button type="button" class="btn-whatsapp-outline" id="btn-wa-delivery-note">📲 WhatsApp</button>
         </div>
       </div>
 
@@ -855,7 +857,7 @@
           <img src="logo-yolo.png?v=16" alt="Tiendas Yolo" class="ticket-logo"
             onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
           <h2 class="ticket-store-name">TIENDAS YOLO®</h2>
-          <p class="ticket-slogan">Insumos para Uñas & Todo para la Manicurista</p>
+          <p class="ticket-slogan">Insumos para uñas, belleza y cuidado personal</p>
           <p class="ticket-location">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
           <div class="ticket-badge-pill" id="ticket-badge-auth">
             ✅ PAGO AUTENTICADO & REGISTRADO
@@ -870,10 +872,10 @@
         </div>
 
         <div class="ticket-client-box">
-          <h5 class="ticket-subheading">CLIENTA / SALÓN:</h5>
-          <p><strong>Manicurista:</strong> <span id="ticket-client-name">-</span></p>
+          <h5 class="ticket-subheading">DATOS DEL CLIENTE:</h5>
+          <p><strong>Cliente:</strong> <span id="ticket-client-name">-</span></p>
           <p><strong>Teléfono:</strong> <span id="ticket-client-phone">-</span></p>
-          <p><strong>Salón / Estudio:</strong> <span id="ticket-client-salon">-</span></p>
+          <p><strong>Empresa / Estudio:</strong> <span id="ticket-client-salon">-</span></p>
           <p><strong>Dirección:</strong> <span id="ticket-client-address">-</span></p>
         </div>
 
@@ -951,7 +953,7 @@
               onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
             <div class="quote-company-info">
               <h2 class="quote-company-name">TIENDAS YOLO®</h2>
-              <p class="quote-company-tagline">Insumos para uñas y todo para la manicurista · RIF: J-503390468</p>
+              <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal · RIF: J-503390468</p>
               <p class="quote-company-sub">Maracaibo, Zulia — Venezuela | RIF: J-503390468 | WhatsApp: 0414-6553430</p>
               <p class="quote-company-sub">Instagram: @tiendas.yolo | Correo: tiendasyolo@gmail.com</p>
             </div>
@@ -965,11 +967,11 @@
         </div>
 
         <div class="quote-client-info-box">
-          <h4 class="quote-box-title">DATOS DE LA CLIENTA / SALÓN:</h4>
+          <h4 class="quote-box-title">DATOS DEL CLIENTE:</h4>
           <div class="quote-client-grid">
-            <p><strong>Manicurista / Contacto:</strong> <span id="print-client-name">-</span></p>
+            <p><strong>Cliente / Contacto:</strong> <span id="print-client-name">-</span></p>
             <p><strong>Teléfono WhatsApp:</strong> <span id="print-client-phone">-</span></p>
-            <p><strong>Estudio / Salón:</strong> <span id="print-client-salon">-</span></p>
+            <p><strong>Empresa / Estudio:</strong> <span id="print-client-salon">-</span></p>
             <p><strong>Ubicación / Entrega:</strong> <span id="print-client-address">Maracaibo</span></p>
           </div>
         </div>
@@ -1021,7 +1023,7 @@
   </div>
 
   <!-- =================================================================== -->
-  <!-- MODAL: CLUB MANICURISTA YOLO (CLIENTE FRECUENTE & CUENTA)           -->
+  <!-- MODAL: CLUB YOLO® (CLIENTE FRECUENTE & CUENTA)                      -->
   <!-- =================================================================== -->
   <div class="modal-overlay" id="modal-client-account" style="display:none;">
     <div class="modal-window account-modal-window">
@@ -1029,7 +1031,7 @@
         <div class="modal-title-wrap">
           <span class="modal-icon">🌟</span>
           <div>
-            <h3 class="modal-title" id="account-modal-header-title">Club Manicurista Yolo®</h3>
+            <h3 class="modal-title" id="account-modal-header-title">Club Yolo®</h3>
             <span class="modal-subtitle">Tu cuenta de cliente frecuente y compras guardadas</span>
           </div>
         </div>
@@ -1038,7 +1040,7 @@
 
       <div class="modal-body">
 
-        <!-- VISTA: INICIO DE SESIÓN Y REGISTRO DE CLIENTA (PERSISTENTE TIPO APP) -->
+        <!-- VISTA: INICIO DE SESIÓN Y REGISTRO DE CLIENTE (PERSISTENTE TIPO APP) -->
         <div id="account-view-form">
           <div class="client-auth-tabs" id="client-auth-tabs">
             <button type="button" class="client-auth-tab active" data-auth-tab="login" id="btn-auth-tab-login">
@@ -1052,8 +1054,8 @@
           <!-- PANEL 1: INICIAR SESIÓN PERSISTENTE -->
           <div id="account-panel-login">
             <div class="club-intro-card" style="margin-bottom:14px;">
-              <h4>🌸 ¡Bienvenida a tu App Tiendas Yolo®!</h4>
-              <p>Inicia sesión con tu número de WhatsApp y tu PIN personal de 4 dígitos. Tu sesión quedará guardada en este dispositivo para comprar en 1 toque sin volver a escribir tus datos ni tu GPS.</p>
+              <h4>🌸 ¡Te damos la bienvenida a Tiendas Yolo®!</h4>
+              <p>Inicia sesión con tu número de WhatsApp y agrega un PIN personal de 4 dígitos. Tu sesión quedará guardada en este dispositivo para comprar en 1 toque sin volver a escribir tus datos ni tu GPS.</p>
             </div>
 
             <form id="form-client-login">
@@ -1084,7 +1086,7 @@
 
             <div style="text-align:center; margin-top:12px;">
               <button type="button" class="btn-ghost" id="btn-switch-to-register" style="font-size:0.8rem; color:var(--ty-primary-dark); font-weight:700;">
-                ¿Primera vez en Tiendas Yolo®? Crear mi cuenta gratis →
+                ¿Primera vez en Tiendas Yolo®? Crear cuenta →
               </button>
             </div>
           </div>
@@ -1119,8 +1121,8 @@
                   <input type="text" id="acc-input-doc" class="form-input" placeholder="V-28123456">
                 </div>
                 <div class="form-group">
-                  <label for="acc-input-salon" class="form-label">Salón o Estudio de Uñas:</label>
-                  <input type="text" id="acc-input-salon" class="form-input" placeholder="Ej: Glow Nails Studio">
+                  <label for="acc-input-salon" class="form-label">Empresa / Estudio (Opcional):</label>
+                  <input type="text" id="acc-input-salon" class="form-input" placeholder="Ej: Glow Studio / Particular">
                 </div>
               </div>
 
@@ -1186,7 +1188,7 @@
             <div class="profile-avatar" id="prof-avatar-initials">✨</div>
             <div class="profile-info">
               <h4 id="prof-display-name">Andrea González</h4>
-              <span class="vip-badge" id="prof-display-level">🌟 Manicurista VIP Yolo</span>
+              <span class="vip-badge" id="prof-display-level">🌟 Cliente VIP Yolo</span>
               <p id="prof-display-salon">Salón: Glow Nails Studio • @glownails</p>
               <p id="prof-display-phone">RIF: J-503390468 | WhatsApp: 0414-6553430</p>
               <p id="prof-display-address">Dirección: Maracaibo</p>
@@ -1463,7 +1465,7 @@
           <div class="learning-step-card">
             <div class="learning-step-badge">Paso 5</div>
             <div class="learning-step-icon">🌟</div>
-            <h4>Club Manicurista VIP</h4>
+            <h4>Club de Clientes VIP</h4>
             <p>Regístrate en <strong>"Mi Cuenta"</strong> una sola vez. Tus datos de entrega se guardarán
               automáticamente para que no tengas que escribirlos de nuevo y acumularás tu historial de notas de entrega.
             </p>
@@ -1702,7 +1704,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261225_v38_0"></script>
+  <script src="app.js?v=20261226_v38_2"></script>
 </body>
 
 </html>
