@@ -1,7 +1,7 @@
 {
-  "name": "Tiendas Yolo® | Insumos para uñas",
+  "name": "Tiendas Yolo® | Insumos para uñas, belleza y cuidado personal",
   "short_name": "Tiendas Yolo",
-  "description": "Tiendas Yolo - Insumos profesionales para uñas y todo para la manicurista en Maracaibo, Venezuela.",
+  "description": "Tiendas Yolo - Insumos para uñas, belleza y cuidado personal en Maracaibo, Venezuela.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
