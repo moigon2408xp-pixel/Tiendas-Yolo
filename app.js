@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js)
- * Insumos profesionales para uñas y manicuristas | Maracaibo, Venezuela
+ * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.2)
+ * Insumos para uñas, belleza y cuidado personal | Maracaibo, Venezuela
  * Funcionalidades: PWA, Bottom Nav, Modo Editor en Vivo, Pagos Autenticados,
- * Mini Notas de Entrega Digitales, Club Manicurista y Cotizaciones Formales.
+ * Comprobantes en la Nube, Notas de Entrega Digitales, Club Yolo® y Cotizaciones.
  * ============================================================================
  */
 
@@ -20,7 +20,7 @@
     'upload_photo', 'delete_photo', 'update_config', 'auth_verify', 'save_client'
   ]);
 
-  // SHA-256 ligero únicamente para retrocompatibilidad de cuentas de clienta (Club Manicurista)
+  // SHA-256 ligero únicamente para retrocompatibilidad de cuentas de clientes (Club Yolo®)
   // Cero PINs administrativos ni validación de admin en el navegador (v38.0 Security Hardened)
   function sha256Hex(str) {
     const utf8 = unescape(encodeURIComponent(String(str)));
@@ -128,6 +128,36 @@
     return escapeHtmlInline(clean);
   }
 
+  function stripSheetApostrophe(val) {
+    return String(val === undefined || val === null ? '' : val)
+      .trim()
+      .replace(/^'+(?=[=+\-@\t\r\n])/, '');
+  }
+
+  function cleanPhoneDisplay(val) {
+    return stripSheetApostrophe(val);
+  }
+
+  function formatClientLevelLabel(raw) {
+    const s = stripSheetApostrophe(raw);
+    if (!s) return '🌟 Cliente Yolo';
+    return s.replace(/\bmanicuristas?\b/gi, 'Cliente');
+  }
+
+  function sanitizeClientProfileFields(profile) {
+    if (!profile || typeof profile !== 'object') return profile;
+    return Object.assign({}, profile, {
+      name: stripSheetApostrophe(profile.name || ''),
+      phone: cleanPhoneDisplay(profile.phone || ''),
+      doc: stripSheetApostrophe(profile.doc || ''),
+      salon: stripSheetApostrophe(profile.salon || ''),
+      instagram: stripSheetApostrophe(profile.instagram || ''),
+      address: stripSheetApostrophe(profile.address || ''),
+      gpsCoords: stripSheetApostrophe(profile.gpsCoords || ''),
+      level: formatClientLevelLabel(profile.level || '🌟 Cliente Yolo')
+    });
+  }
+
   function syncGalleriesFallbackToCloud() {
     try {
       const map = {};
@@ -171,8 +201,10 @@
         }
         res = await fetch(`${apiUrl}${sep}action=${encodeURIComponent(action)}${extra}&_ts=${Date.now()}`);
       } else {
+        const isPublicVoucherUpload = action === 'upload_photo' && data && String(data.subfolder || '').toLowerCase() === 'comprobantes';
+        const isAdminAction = ADMIN_CLOUD_ACTIONS.has(action) && !isPublicVoucherUpload;
         const bodyObj = { action, data };
-        if (ADMIN_CLOUD_ACTIONS.has(action)) {
+        if (isAdminAction) {
           const adminTok = getEditorAuthToken();
           if (adminTok) bodyObj.authToken = adminTok;
         }
@@ -186,7 +218,8 @@
         });
       }
       const json = await res.json();
-      if (json && !json.success && (json.code === 'AUTH_REQUIRED' || json.status === 401) && ADMIN_CLOUD_ACTIONS.has(action)) {
+      const isPublicVoucherCheck = action === 'upload_photo' && data && String(data.subfolder || '').toLowerCase() === 'comprobantes';
+      if (json && !json.success && (json.code === 'AUTH_REQUIRED' || json.status === 401) && ADMIN_CLOUD_ACTIONS.has(action) && !isPublicVoucherCheck) {
         clearEditorAuthSession();
         if (state && state.isEditMode) toggleLiveEditMode();
         const bar = document.getElementById('editor-control-bar');
@@ -966,10 +999,10 @@
       state.cart = [];
     }
 
-    // Cargar perfil de clienta frecuente (persistencia localStorage + sessionStorage)
+    // Cargar perfil de cliente frecuente (persistencia localStorage + sessionStorage)
     try {
       const prof = localStorage.getItem(PROFILE_STORAGE_KEY) || sessionStorage.getItem(PROFILE_STORAGE_KEY);
-      if (prof) state.clientProfile = JSON.parse(prof);
+      if (prof) state.clientProfile = sanitizeClientProfileFields(JSON.parse(prof));
     } catch (e) { }
 
     refreshCartPricesFromCatalog();
@@ -1397,7 +1430,8 @@
   }
 
   function saveClientSessionDurable(profile, keepSignedIn = true) {
-    const payload = Object.assign({}, profile, {
+    const cleanProfile = sanitizeClientProfileFields(profile);
+    const payload = Object.assign({}, cleanProfile, {
       keepSignedIn: keepSignedIn !== false,
       lastLoginAt: new Date().toISOString()
     });
@@ -1464,8 +1498,8 @@
             } catch (e) { resolve(null); }
           });
           if (rec && rec.v && rec.v.name) {
-            state.clientProfile = rec.v;
-            try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(rec.v)); } catch (e) {}
+            state.clientProfile = sanitizeClientProfileFields(rec.v);
+            try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(state.clientProfile)); } catch (e) {}
             updateClientStatusBadge();
             autoPrefillCartFromProfile();
           }
@@ -1512,11 +1546,11 @@
         el.value = val;
       }
     };
-    setIf('cart-client-name', state.clientProfile.name);
-    setIf('cart-client-phone', state.clientProfile.phone);
-    setIf('cart-client-salon', state.clientProfile.salon);
-    setIf('cart-client-delivery-address', state.clientProfile.address);
-    setIf('cart-delivery-address', state.clientProfile.address);
+    setIf('cart-client-name', stripSheetApostrophe(state.clientProfile.name));
+    setIf('cart-client-phone', cleanPhoneDisplay(state.clientProfile.phone));
+    setIf('cart-client-salon', stripSheetApostrophe(state.clientProfile.salon));
+    setIf('cart-client-delivery-address', stripSheetApostrophe(state.clientProfile.address));
+    setIf('cart-delivery-address', stripSheetApostrophe(state.clientProfile.address));
     if (state.clientProfile.gpsCoords) {
       const coordsInput = document.getElementById('cart-delivery-coords');
       if (coordsInput && (force || !String(coordsInput.value || '').trim())) {
@@ -2473,7 +2507,7 @@
     const delTypeSelect = document.getElementById('cart-delivery-type');
     const delType = delTypeSelect ? delTypeSelect.value : 'delivery-maracaibo';
 
-    // Descuento automático Club Manicurista VIP
+    // Descuento automático Club de Clientes VIP
     const vipActive = state.config.vipClubActive !== false;
     const vipMinOrders = Number(state.config.vipMinOrders || 5);
     const vipDiscountPct = Number(state.config.vipDiscountPercent || 10);
@@ -2696,7 +2730,7 @@
     state.currentPaymentOrder = {
       clientName: clientName,
       clientPhone: clientPhone,
-      clientSalon: document.getElementById('cart-client-salon').value.trim() || 'Estudio Particular',
+      clientSalon: document.getElementById('cart-client-salon').value.trim() || 'Particular',
       clientAddress: clientAddress || 'Maracaibo',
       deliveryType: delType,
       deliveryKm: state.deliveryDistanceKm,
@@ -2774,8 +2808,9 @@
     }
   }
 
-  function handlePaymentAuthSubmit(e) {
+  async function handlePaymentAuthSubmit(e) {
     e.preventDefault();
+    if (handlePaymentAuthSubmit._submitting) return;
     if (!state.currentPaymentOrder) {
       alert("No hay una orden activa.");
       return;
@@ -2807,102 +2842,153 @@
       return;
     }
 
-    // Generar código de autenticación y nota de entrega
-    const authCode = `AUTH-YOLO-${Math.floor(100000 + Math.random() * 900000)}`;
-    const orderId = `NE-2026-${String(Date.now()).slice(-4)}`;
-    const nowStr = new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+    const submitBtn = document.getElementById('btn-submit-verify-payment');
+    const prevBtnText = submitBtn ? submitBtn.textContent : '';
+    handlePaymentAuthSubmit._submitting = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '⏳ Subiendo comprobante y registrando...';
+    }
 
-    // Enlace de navegación GPS directo para el conductor del vehículo
-    let deliveryNavUrl = null;
-    const destCoords = state.currentPaymentOrder.deliveryCoords;
-    if (destCoords) {
-      const parsed = parseCoordinatesString(destCoords);
-      if (parsed) {
-        deliveryNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${parsed.lat},${parsed.lng}`;
-      } else {
-        deliveryNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destCoords)}`;
+    try {
+      // Generar código de autenticación y nota de entrega
+      const authCode = `AUTH-YOLO-${Math.floor(100000 + Math.random() * 900000)}`;
+      const orderId = `NE-2026-${String(Date.now()).slice(-4)}`;
+      const nowStr = new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+
+      const cleanOrderClientName = stripSheetApostrophe(state.currentPaymentOrder.clientName || 'Cliente');
+      const cleanOrderClientPhone = cleanPhoneDisplay(state.currentPaymentOrder.clientPhone || '');
+      const cleanOrderClientSalon = stripSheetApostrophe(state.currentPaymentOrder.clientSalon || '');
+      const cleanOrderClientAddress = stripSheetApostrophe(state.currentPaymentOrder.clientAddress || 'Maracaibo');
+
+      // Subir comprobante bancario a Google Drive antes de registrar en Sheets
+      const rawVoucherBase64 = state.tempPaymentVoucher || null;
+      let uploadedVoucherUrl = '';
+      let finalVoucherImg = rawVoucherBase64;
+      if (rawVoucherBase64 && String(rawVoucherBase64).startsWith('data:image/')) {
+        try {
+          const uploadRes = await callCloudApi('upload_photo', {
+            base64: rawVoucherBase64,
+            fileName: `comprobante_${orderId}.jpg`,
+            subfolder: 'comprobantes',
+            orderId: orderId,
+            phone: cleanOrderClientPhone
+          }, 'POST');
+          if (uploadRes && uploadRes.success && uploadRes.data && uploadRes.data.url) {
+            uploadedVoucherUrl = String(uploadRes.data.url).trim();
+            finalVoucherImg = uploadedVoucherUrl;
+          } else {
+            showToast('⚠️ Pedido registrado; no se pudo subir el comprobante a la nube ahora. Envía la captura por WhatsApp.', 'info');
+          }
+        } catch (upErr) {
+          console.warn('Error subiendo comprobante a Drive:', upErr);
+          showToast('⚠️ Pedido registrado; sin conexión para subir la captura. Puedes enviarla por WhatsApp.', 'info');
+        }
+      }
+
+      // Enlace de navegación GPS directo para el conductor del vehículo
+      let deliveryNavUrl = null;
+      const destCoords = state.currentPaymentOrder.deliveryCoords;
+      if (destCoords) {
+        const parsed = parseCoordinatesString(destCoords);
+        if (parsed) {
+          deliveryNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${parsed.lat},${parsed.lng}`;
+        } else {
+          deliveryNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destCoords)}`;
+        }
+      }
+
+      let delTypeLabel = state.currentPaymentOrder.deliveryType;
+      if (delTypeLabel === 'delivery-maracaibo') delTypeLabel = 'Delivery en Vehículo';
+      else if (delTypeLabel === 'retiro-personal') delTypeLabel = 'Retiro en Tienda';
+      else if (delTypeLabel === 'envio-nacional') delTypeLabel = 'Envío Nacional';
+
+      const completedOrder = Object.assign({}, state.currentPaymentOrder, {
+        id: orderId,
+        clientName: cleanOrderClientName,
+        clientPhone: cleanOrderClientPhone,
+        clientSalon: cleanOrderClientSalon,
+        clientAddress: cleanOrderClientAddress,
+        cliente: cleanOrderClientName,
+        telefono: cleanOrderClientPhone,
+        salon: cleanOrderClientSalon,
+        direccion: cleanOrderClientAddress,
+        tipoEntrega: delTypeLabel,
+        fecha: nowStr,
+        authCode: authCode,
+        date: nowStr,
+        paymentMethod: method,
+        paymentBank: bank,
+        paymentRef: ref,
+        paymentHolder: holder,
+        referenciaPago: ref,
+        bancoOrigen: bank,
+        metodoPago: method,
+        comprobanteURL: uploadedVoucherUrl,
+        voucherImg: finalVoucherImg || null,
+        deliveryNavUrl: deliveryNavUrl,
+        status: 'PENDIENTE_VERIFICACION',
+        estado: 'Pendiente de verificación'
+      });
+
+      state.orders.unshift(completedOrder);
+
+      // Limpiar comprobante temporal y campo de subida
+      state.tempPaymentVoucher = null;
+      const vInput = document.getElementById('pay-input-voucher');
+      if (vInput) vInput.value = '';
+      const vName = document.getElementById('pay-voucher-filename');
+      if (vName) vName.textContent = 'Sin archivo seleccionado';
+      const vPrev = document.getElementById('pay-voucher-preview-box');
+      if (vPrev) vPrev.style.display = 'none';
+
+      // Si tiene perfil de cliente, registrar en su historial y guardar de forma duradera
+      if (state.clientProfile) {
+        state.clientProfile.ordersCount = (state.clientProfile.ordersCount || 0) + 1;
+        saveClientSessionDurable(state.clientProfile, state.clientProfile.keepSignedIn !== false);
+      }
+
+      // Registrar o actualizar cliente localmente (en la nube lo realiza save_order en servidor de forma segura)
+      saveClientToCrm({
+        name: completedOrder.cliente,
+        phone: completedOrder.telefono,
+        salon: completedOrder.salon,
+        address: completedOrder.direccion,
+        instagram: (state.clientProfile && state.clientProfile.instagram) || '',
+        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '🌟 Cliente Yolo'),
+        ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 1,
+        orderTotalUSD: Number(completedOrder.totalUSD || 0)
+      }, true);
+
+      // Descontar inventario de insumos vendidos
+      if (completedOrder.items && Array.isArray(completedOrder.items)) {
+        completedOrder.items.forEach(it => {
+          const p = state.products.find(prod => prod.id === it.id);
+          if (p) {
+            p.stockActual = Math.max(0, (p.stockActual || 0) - it.quantity);
+          }
+        });
+        renderProducts();
+      }
+
+      state.cart = [];
+      saveData();
+      updateCartUI();
+
+      // Sincronizar con Google Sheets permanente (incluye comprobanteURL en Drive)
+      syncOrderToSheets(completedOrder);
+
+      // Cerrar modal de pago y abrir Nota de Entrega boutique
+      document.getElementById('modal-payment-auth').style.display = 'none';
+      renderDeliveryNote(completedOrder);
+      showToast("✅ ¡Pago autenticado y registrado con éxito!", "success");
+    } finally {
+      handlePaymentAuthSubmit._submitting = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText || '🛡️ Autenticar Pago & Generar Nota de Entrega';
       }
     }
-
-    let delTypeLabel = state.currentPaymentOrder.deliveryType;
-    if (delTypeLabel === 'delivery-maracaibo') delTypeLabel = 'Delivery en Vehículo';
-    else if (delTypeLabel === 'retiro-personal') delTypeLabel = 'Retiro en Tienda';
-    else if (delTypeLabel === 'envio-nacional') delTypeLabel = 'Envío Nacional';
-
-    const completedOrder = Object.assign({}, state.currentPaymentOrder, {
-      id: orderId,
-      cliente: state.currentPaymentOrder.clientName,
-      telefono: state.currentPaymentOrder.clientPhone,
-      salon: state.currentPaymentOrder.clientSalon,
-      direccion: state.currentPaymentOrder.clientAddress,
-      tipoEntrega: delTypeLabel,
-      fecha: nowStr,
-      authCode: authCode,
-      date: nowStr,
-      paymentMethod: method,
-      paymentBank: bank,
-      paymentRef: ref,
-      paymentHolder: holder,
-      referenciaPago: ref,
-      bancoOrigen: bank,
-      metodoPago: method,
-      voucherImg: state.tempPaymentVoucher || null,
-      deliveryNavUrl: deliveryNavUrl,
-      status: 'PENDIENTE_VERIFICACION',
-      estado: 'Pendiente de verificación'
-    });
-
-    state.orders.unshift(completedOrder);
-
-    // Limpiar comprobante temporal y campo de subida
-    state.tempPaymentVoucher = null;
-    const vInput = document.getElementById('pay-input-voucher');
-    if (vInput) vInput.value = '';
-    const vName = document.getElementById('pay-voucher-filename');
-    if (vName) vName.textContent = 'Sin archivo seleccionado';
-    const vPrev = document.getElementById('pay-voucher-preview-box');
-    if (vPrev) vPrev.style.display = 'none';
-
-    // Si tiene perfil de clienta, registrar en su historial y guardar de forma duradera
-    if (state.clientProfile) {
-      state.clientProfile.ordersCount = (state.clientProfile.ordersCount || 0) + 1;
-      saveClientSessionDurable(state.clientProfile, state.clientProfile.keepSignedIn !== false);
-    }
-
-    // Registrar o actualizar clienta localmente (en la nube lo realiza save_order en servidor de forma segura)
-    saveClientToCrm({
-      name: completedOrder.cliente,
-      phone: completedOrder.telefono,
-      salon: completedOrder.salon,
-      address: completedOrder.direccion,
-      instagram: (state.clientProfile && state.clientProfile.instagram) || '',
-      level: (state.clientProfile && state.clientProfile.level) || '🌟 Manicurista VIP Yolo',
-      ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 1,
-      orderTotalUSD: Number(completedOrder.totalUSD || 0)
-    }, true);
-
-    // Descontar inventario de insumos vendidos
-    if (completedOrder.items && Array.isArray(completedOrder.items)) {
-      completedOrder.items.forEach(it => {
-        const p = state.products.find(prod => prod.id === it.id);
-        if (p) {
-          p.stockActual = Math.max(0, (p.stockActual || 0) - it.quantity);
-        }
-      });
-      renderProducts();
-    }
-
-    state.cart = [];
-    saveData();
-    updateCartUI();
-
-    // Sincronizar en segundo plano con Google Sheets permanente
-    syncOrderToSheets(completedOrder);
-
-    // Cerrar modal de pago y abrir Mini Nota de Entrega boutique
-    document.getElementById('modal-payment-auth').style.display = 'none';
-    renderDeliveryNote(completedOrder);
-    showToast("✅ ¡Pago autenticado y registrado con éxito!", "success");
   }
 
   // ============================================================================
@@ -2929,11 +3015,14 @@
     if (delTypeDesc === 'envio-nacional' || delTypeDesc === 'Envío Nacional') delTypeDesc = '📦 Envío Nacional (MRW/Tealca/Zoom)';
     setTxt('ticket-delivery-type', delTypeDesc);
 
-    setTxt('ticket-client-name', order.clientName || 'Cliente');
-    setTxt('ticket-client-phone', order.clientPhone || '-');
-    setTxt('ticket-client-salon', order.clientSalon || 'Particular');
+    const safeClientName = stripSheetApostrophe(order.clientName || order.cliente || 'Cliente') || 'Cliente';
+    const safeClientPhone = cleanPhoneDisplay(order.clientPhone || order.telefono || '') || '-';
+    const safeClientSalon = stripSheetApostrophe(order.clientSalon || order.salon || 'Particular') || 'Particular';
+    setTxt('ticket-client-name', safeClientName);
+    setTxt('ticket-client-phone', safeClientPhone);
+    setTxt('ticket-client-salon', safeClientSalon);
 
-    let addrText = order.clientAddress || 'Maracaibo, Zulia';
+    let addrText = stripSheetApostrophe(order.clientAddress || order.direccion || 'Maracaibo, Zulia') || 'Maracaibo, Zulia';
     if (order.deliveryKm) {
       addrText += ` • [GPS: ${order.deliveryKm} km desde Tiendas Yolo]`;
     }
@@ -2968,7 +3057,7 @@
       if (totalDiscountUSD > 0) {
         discountRow.style.display = 'flex';
         const lblEl = document.getElementById('ticket-discount-label');
-        if (lblEl) lblEl.textContent = 'Descuento Club Manicurista:';
+        if (lblEl) lblEl.textContent = 'Descuento Club VIP:';
         const valEl = document.getElementById('ticket-discount-usd');
         if (valEl) valEl.textContent = `-${formatBsVE(toOrderBs(totalDiscountUSD))} (-$${totalDiscountUSD.toFixed(2)})`;
       } else {
@@ -3030,8 +3119,8 @@
           `🔖 *Nota:* ${order.id}\n` +
           `🔐 *Código Autenticación:* ${order.authCode}\n` +
           `📅 *Fecha:* ${order.date}\n` +
-          `👤 *Manicurista:* ${order.clientName}\n` +
-          `📱 *Teléfono:* ${order.clientPhone}\n` +
+          `👤 *Cliente:* ${safeClientName}\n` +
+          `📱 *Teléfono:* ${safeClientPhone}\n` +
           `📍 *Dirección:* ${addrText}\n` +
           `${order.deliveryCoords ? `🗺️ *GPS:* https://maps.google.com/?q=${order.deliveryCoords.replace(/\s+/g, '')}\n` : ''}` +
           `💳 *Pago:* ${order.paymentMethod} (Ref: ${order.paymentRef || 'S/R'})\n` +
@@ -3081,6 +3170,7 @@
       referenciaPago: order.paymentRef || order.authCode,
       referencia: order.paymentRef || order.authCode,
       titular: order.paymentHolder || order.clientName || "",
+      comprobanteURL: order.comprobanteURL || "",
       items: structuredItems,
       notas: `Autenticado: ${order.authCode}`
     };
@@ -3145,10 +3235,10 @@
     const cSalonEl = document.getElementById('cart-client-salon');
     const cAddrEl = document.getElementById('cart-delivery-address');
 
-    const clientName = (state.clientProfile && state.clientProfile.name) || (cNameEl ? cNameEl.value.trim() : '') || 'Manicurista / Salón Solicitante';
-    const clientPhone = (state.clientProfile && state.clientProfile.phone) || (cPhoneEl ? cPhoneEl.value.trim() : '') || '0414-6553430';
-    const clientSalon = (state.clientProfile && state.clientProfile.salon) || (cSalonEl ? cSalonEl.value.trim() : '') || 'Estudio de Belleza';
-    const clientAddress = (state.clientProfile && state.clientProfile.address) || (cAddrEl ? cAddrEl.value.trim() : '') || 'Maracaibo, Zulia';
+    const clientName = stripSheetApostrophe((state.clientProfile && state.clientProfile.name) || (cNameEl ? cNameEl.value.trim() : '') || 'Cliente Solicitante');
+    const clientPhone = cleanPhoneDisplay((state.clientProfile && state.clientProfile.phone) || (cPhoneEl ? cPhoneEl.value.trim() : '') || '0414-6553430');
+    const clientSalon = stripSheetApostrophe((state.clientProfile && state.clientProfile.salon) || (cSalonEl ? cSalonEl.value.trim() : '') || 'Particular');
+    const clientAddress = stripSheetApostrophe((state.clientProfile && state.clientProfile.address) || (cAddrEl ? cAddrEl.value.trim() : '') || 'Maracaibo, Zulia');
 
     const quoteId = `COT-2026-${Math.floor(1000 + Math.random() * 9000)}`;
     const today = new Date().toLocaleDateString('es-VE');
@@ -3228,7 +3318,7 @@
   }
 
   // ============================================================================
-  // CLUB MANICURISTA YOLO (CLIENTE FRECUENTE & CUENTA)
+  // CLUB YOLO® (CLIENTE FRECUENTE & CUENTA)
   // ============================================================================
   // Formateadores automáticos para Cédula y Usuario de Instagram (Observación de Clienta Yolo)
   function formatCedulaValue(val) {
@@ -3408,15 +3498,16 @@
       const avatarEl = document.getElementById('prof-avatar-initials');
       if (avatarEl) avatarEl.textContent = initials;
 
-      document.getElementById('prof-display-name').textContent = state.clientProfile.name;
+      document.getElementById('prof-display-name').textContent = stripSheetApostrophe(state.clientProfile.name);
       const lvlEl = document.getElementById('prof-display-level');
-      if (lvlEl) lvlEl.textContent = state.clientProfile.level || '🌟 Manicurista Yolo';
-      const salonText = state.clientProfile.salon ? `Salón: ${state.clientProfile.salon}` : 'Particular';
-      const igText = state.clientProfile.instagram ? ` • ${formatInstagramValue(state.clientProfile.instagram)}` : '';
+      if (lvlEl) lvlEl.textContent = formatClientLevelLabel(state.clientProfile.level || '🌟 Cliente Yolo');
+      const salonClean = stripSheetApostrophe(state.clientProfile.salon);
+      const salonText = salonClean ? `Estudio / Empresa: ${salonClean}` : 'Particular';
+      const igText = state.clientProfile.instagram ? ` • ${formatInstagramValue(stripSheetApostrophe(state.clientProfile.instagram))}` : '';
       document.getElementById('prof-display-salon').textContent = `${salonText}${igText}`;
-      const docText = state.clientProfile.doc ? `Cédula: ${formatCedulaValue(state.clientProfile.doc)} | ` : '';
-      document.getElementById('prof-display-phone').textContent = `${docText}WhatsApp: ${state.clientProfile.phone}`;
-      document.getElementById('prof-display-address').textContent = `Dirección: ${state.clientProfile.address}`;
+      const docText = state.clientProfile.doc ? `Cédula: ${formatCedulaValue(stripSheetApostrophe(state.clientProfile.doc))} | ` : '';
+      document.getElementById('prof-display-phone').textContent = `${docText}WhatsApp: ${cleanPhoneDisplay(state.clientProfile.phone)}`;
+      document.getElementById('prof-display-address').textContent = `Dirección: ${stripSheetApostrophe(state.clientProfile.address)}`;
 
       const profGps = document.getElementById('prof-display-gps');
       if (profGps) {
@@ -3540,8 +3631,8 @@
           updateCartUI();
           showFeedback(true, cloudRes.data.claimed
             ? `✨ ¡Cuenta activada, <strong>${escapeHtmlInline(profile.name)}</strong>! Tu PIN quedó guardado para futuros ingresos.`
-            : `✨ ¡Bienvenida de nuevo, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión persistente iniciada.`);
-          showToast(`🌸 ¡Bienvenida, ${profile.name}! Tus datos y GPS están listos.`, 'success');
+            : `✨ ¡Te damos la bienvenida de nuevo, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión persistente iniciada.`);
+          showToast(`🌸 ¡Hola, ${profile.name}! Tus datos y GPS están listos.`, 'success');
           setTimeout(() => openClientAccountModal(), 700);
           return;
         }
@@ -3568,14 +3659,14 @@
         localFound.pinHash = localFound.pinHash || pinHash;
         const profile = {
           id: localFound.id || '',
-          name: localFound.nombre || 'Clienta Manicurista',
-          phone: localFound.telefono || rawPhone,
-          doc: formatCedulaValue(localFound.cedula || ''),
-          salon: localFound.salonNegocio || '',
-          instagram: formatInstagramValue(localFound.instagram || ''),
-          address: localFound.zonaMaracaibo || 'Maracaibo',
-          gpsCoords: localFound.gpsCoords || '',
-          level: localFound.nivelFidelidad || '🌟 Manicurista Yolo',
+          name: stripSheetApostrophe(localFound.nombre || 'Cliente'),
+          phone: cleanPhoneDisplay(localFound.telefono || rawPhone),
+          doc: formatCedulaValue(stripSheetApostrophe(localFound.cedula || '')),
+          salon: stripSheetApostrophe(localFound.salonNegocio || ''),
+          instagram: formatInstagramValue(stripSheetApostrophe(localFound.instagram || '')),
+          address: stripSheetApostrophe(localFound.zonaMaracaibo || 'Maracaibo'),
+          gpsCoords: stripSheetApostrophe(localFound.gpsCoords || ''),
+          level: formatClientLevelLabel(localFound.nivelFidelidad || '🌟 Cliente Yolo'),
           ordersCount: Number(localFound.totalPedidos || 0),
           totalCompradoUSD: Number(localFound.totalCompradoUSD || 0),
           pinHash
@@ -3585,8 +3676,8 @@
         updateClientStatusBadge();
         autoPrefillCartFromProfile(true);
         updateCartUI();
-        showFeedback(true, `✨ ¡Bienvenida, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión iniciada en este dispositivo.`);
-        showToast(`🌸 ¡Bienvenida, ${profile.name}!`, 'success');
+        showFeedback(true, `✨ ¡Te damos la bienvenida, <strong>${escapeHtmlInline(profile.name)}</strong>! Sesión iniciada en este dispositivo.`);
+        showToast(`🌸 ¡Hola, ${profile.name}!`, 'success');
         setTimeout(() => openClientAccountModal(), 700);
         return;
       }
@@ -3640,7 +3731,7 @@
       const profile = {
         id: (state.clientProfile && state.clientProfile.id) || '',
         name, phone, doc, salon, instagram, address, gpsCoords,
-        level: (state.clientProfile && state.clientProfile.level) || '🌟 Manicurista Yolo',
+        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '🌟 Cliente Yolo'),
         ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 0,
         totalCompradoUSD: (state.clientProfile && state.clientProfile.totalCompradoUSD) || 0,
         pinHash: nextPinHash
@@ -3717,16 +3808,16 @@
       }, 0);
       const clientRecord = {
         id: profile.id || (idx >= 0 ? clients[idx].id : `CLI-${String(maxCli + 1).padStart(3, '0')}`),
-        nombre: profile.name || (idx >= 0 ? clients[idx].nombre : 'Clienta Manicurista'),
-        telefono: profile.phone,
-        cedula: profile.doc || (idx >= 0 ? clients[idx].cedula : ''),
-        salonNegocio: profile.salon || (idx >= 0 ? clients[idx].salonNegocio : 'Particular'),
-        zonaMaracaibo: profile.address || (idx >= 0 ? clients[idx].zonaMaracaibo : 'Maracaibo'),
-        gpsCoords: profile.gpsCoords || (idx >= 0 ? clients[idx].gpsCoords : ''),
-        nivelFidelidad: profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '🌟 Manicurista Yolo'),
+        nombre: stripSheetApostrophe(profile.name || (idx >= 0 ? clients[idx].nombre : 'Cliente')),
+        telefono: cleanPhoneDisplay(profile.phone),
+        cedula: stripSheetApostrophe(profile.doc || (idx >= 0 ? clients[idx].cedula : '')),
+        salonNegocio: stripSheetApostrophe(profile.salon || (idx >= 0 ? clients[idx].salonNegocio : 'Particular')),
+        zonaMaracaibo: stripSheetApostrophe(profile.address || (idx >= 0 ? clients[idx].zonaMaracaibo : 'Maracaibo')),
+        gpsCoords: stripSheetApostrophe(profile.gpsCoords || (idx >= 0 ? clients[idx].gpsCoords : '')),
+        nivelFidelidad: formatClientLevelLabel(profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '🌟 Cliente Yolo')),
         totalPedidos: ordersCount,
         totalCompradoUSD: prevSpent + addSpent,
-        instagram: profile.instagram || (idx >= 0 ? clients[idx].instagram : ''),
+        instagram: stripSheetApostrophe(profile.instagram || (idx >= 0 ? clients[idx].instagram : '')),
         pinHash: profile.pinHash || (idx >= 0 ? clients[idx].pinHash : '')
       };
 
@@ -4974,9 +5065,9 @@
         const text =
           `✨ *TIENDAS YOLO® — NUEVO PEDIDO DE INSUMOS* ✨
 ━━━━━━━━━━━━━━━━━━━━
-👤 *Manicurista:* ${name}
-📞 *Teléfono:* ${phone}
-${salon ? `🏪 *Salón:* ${salon}\n` : ''}📍 *Entrega:* ${address} (${delType})
+👤 *Cliente:* ${stripSheetApostrophe(name)}
+📞 *Teléfono:* ${cleanPhoneDisplay(phone)}
+${salon ? `🏢 *Estudio / Empresa:* ${stripSheetApostrophe(salon)}\n` : ''}📍 *Entrega:* ${stripSheetApostrophe(address)} (${delType})
 ${state.deliveryDistanceKm ? `🛵 *Distancia GPS:* ${state.deliveryDistanceKm} km desde Urb. El Trébol\n` : ''}${coords ? `🗺️ *Ubicación Maps:* https://maps.google.com/?q=${coords.replace(/\s+/g, '')}\n` : ''}💳 *Método de Pago:* ${method}
 ━━━━━━━━━━━━━━━━━━━━
 📦 *INSUMOS SOLICITADOS:*
