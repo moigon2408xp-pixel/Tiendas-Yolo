@@ -15,9 +15,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiendas Yolo">
 
-  <link rel="icon" type="image/png" href="favicon.png?v=38.3">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.3">
-  <link rel="manifest" href="manifest.webmanifest?v=38.3">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.5">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.5">
+  <link rel="manifest" href="manifest.webmanifest?v=38.5">
 
   <style id="ty-splash-inline-css">
     #ty-app-splash {
@@ -80,7 +80,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
     integrity="sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g"
     crossorigin="anonymous" referrerpolicy="no-referrer" />
-  <link rel="stylesheet" href="styles.css?v=20261226_v38_3">
+  <link rel="stylesheet" href="styles.css?v=20261227_v38_5">
 </head>
 
 <body class="theme-light">
@@ -218,8 +218,8 @@
           <span class="install-text">Instalar App</span>
         </button>
 
-        <!-- BOTÓN MI CUENTA / CLUB YOLO -->
-        <button class="account-btn" id="btn-open-account" title="Club Yolo® & Mis Datos">
+        <!-- BOTÓN MI CUENTA -->
+        <button class="account-btn" id="btn-open-account" title="Mi Cuenta & Mis Datos">
           <span class="account-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
               stroke-linecap="round" stroke-linejoin="round">
@@ -388,11 +388,10 @@
         </div>
 
         <div class="insu-feature-card">
-          <div class="insu-feature-icon">⭐</div>
+          <div class="insu-feature-icon">⚡</div>
           <div class="insu-feature-content">
-            <h4>Club Yolo®</h4>
-            <p>Acumula puntos en cada compra, accede a descuentos especiales por volumen y ofertas relámpago exclusivas.
-            </p>
+            <h4>Mi Cuenta Rápida</h4>
+            <p>Guarda tus datos, dirección y ubicación GPS una sola vez para comprar en 1 toque y consultar tu historial de pedidos.</p>
           </div>
         </div>
       </div>
@@ -620,11 +619,6 @@
             <span>Subtotal Insumos:</span>
             <span id="cart-summary-subtotal">Bs. 0,00</span>
           </div>
-          <div class="total-line" id="cart-vip-discount-row"
-            style="display:none; color:var(--ty-primary-dark); font-weight:700;">
-            <span>👑 Descuento Club VIP (<span id="cart-vip-pct-label">10%</span>):</span>
-            <span id="cart-summary-vip-discount">-Bs. 0,00</span>
-          </div>
           <div class="total-line" id="cart-cash-discount-row" style="display:none; color:#15803d; font-weight:700;">
             <span>💵 Beneficio Pago en Divisas (<span id="cart-cash-pct-label">10%</span>):</span>
             <span id="cart-summary-cash-discount">-Bs. 0,00</span>
@@ -699,37 +693,37 @@
         <div class="payment-accounts-box">
           <h4 class="payment-box-heading">🏦 Cuentas Oficiales para Transferir / Pagar:</h4>
 
-          <div class="bank-pill-card active" data-bank-card="pago-movil">
+          <div class="bank-pill-card active" data-bank-card="pago-movil" id="bank-card-pago-movil">
             <div class="bank-pill-header">
               <strong id="copy-pm-bank-title">📲 PAGO MÓVIL BANESCO (0134)</strong>
               <button type="button" class="btn-copy-data" id="btn-copy-pm">📋 Copiar Datos</button>
             </div>
             <div class="bank-pill-details">
-              <p>• <strong>Banco:</strong> <span id="copy-pm-bank-name">Banesco (0134)</span></p>
-              <p>• <strong>Teléfono:</strong> <span id="copy-pm-phone">04146553430</span></p>
-              <p>• <strong>Cédula / RIF:</strong> <span id="copy-pm-id">V-28123456</span></p>
+              <p id="row-pm-bank">• <strong>Banco:</strong> <span id="copy-pm-bank-name">Banesco (0134)</span></p>
+              <p id="row-pm-phone">• <strong>Teléfono:</strong> <span id="copy-pm-phone">0414-6553430</span></p>
+              <p id="row-pm-id" style="display:none;">• <strong>Cédula / RIF:</strong> <span id="copy-pm-id"></span></p>
               <p>• <strong>Monto exacto:</strong> <span id="copy-pm-bs">Bs. 0.00</span></p>
             </div>
           </div>
 
-          <div class="bank-pill-card" data-bank-card="efectivo">
+          <div class="bank-pill-card" data-bank-card="efectivo" id="bank-card-efectivo">
             <div class="bank-pill-header">
               <strong>💵 DÓLARES EN EFECTIVO (MARACAIBO)</strong>
             </div>
             <div class="bank-pill-details">
               <p>• Pago contra entrega en mano al conductor del vehículo.</p>
-              <p>• <span id="copy-cash-notes">Por favor entregar billetes en buen estado (sin roturas ni rayones).</span></p>
+              <p id="row-cash-notes">• <span id="copy-cash-notes">Por favor entregar billetes en buen estado (sin roturas ni rayones).</span></p>
             </div>
           </div>
 
-          <div class="bank-pill-card" data-bank-card="binance">
+          <div class="bank-pill-card" data-bank-card="binance" id="bank-card-binance" style="display:none;">
             <div class="bank-pill-header">
               <strong><span class="binance-badge-brand">BINANCE PAY</span> DÓLARES USDT</strong>
-              <button type="button" class="btn-copy-data" id="btn-copy-binance">📋 Copiar Pay ID</button>
+              <button type="button" class="btn-copy-data" id="btn-copy-binance" style="display:none;">📋 Copiar Pay ID</button>
             </div>
             <div class="bank-pill-details">
-              <p>• <strong>Binance Pay ID:</strong> <span id="copy-binance-id">829140291</span></p>
-              <p>• <strong>Usuario / Correo:</strong> <span id="copy-binance-email">pagos@tiendasyolo.com</span></p>
+              <p id="row-binance-id" style="display:none;">• <strong>Binance Pay ID:</strong> <span id="copy-binance-id"></span></p>
+              <p id="row-binance-email" style="display:none;">• <strong>Usuario / Correo:</strong> <span id="copy-binance-email"></span></p>
               <p>• <em>Transferencias instantáneas sin comisión directo a la cuenta oficial.</em></p>
             </div>
           </div>
@@ -740,7 +734,7 @@
               <button type="button" class="btn-copy-data" id="btn-copy-zelle">📋 Copiar Zelle</button>
             </div>
             <div class="bank-pill-details">
-              <p>• <strong>Correo / Titular:</strong> <span id="copy-zelle-email">tiendasyolove@gmail.com</span></p>
+              <p id="row-zelle-email">• <strong>Correo / Titular:</strong> <span id="copy-zelle-email"></span></p>
             </div>
           </div>
         </div>
@@ -868,7 +862,7 @@
             onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
           <h2 class="ticket-store-name">TIENDAS YOLO®</h2>
           <p class="ticket-slogan">Insumos para uñas, belleza y cuidado personal</p>
-          <p class="ticket-location">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
+          <p class="ticket-location" id="ticket-store-location">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
           <div class="ticket-badge-pill" id="ticket-badge-auth">
             ✅ PAGO AUTENTICADO & REGISTRADO
           </div>
@@ -909,7 +903,7 @@
             <span id="ticket-subtotal-usd">Bs. 0,00</span>
           </div>
           <div class="ticket-total-row" id="ticket-discount-row" style="display:none; color:#059669; font-weight:600;">
-            <span id="ticket-discount-label">Descuento Club VIP:</span>
+            <span id="ticket-discount-label">Descuento:</span>
             <span id="ticket-discount-usd">-Bs. 0,00</span>
           </div>
           <div class="ticket-total-row">
@@ -965,8 +959,8 @@
               onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
             <div class="quote-company-info">
               <h2 class="quote-company-name">TIENDAS YOLO®</h2>
-              <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal · RIF: J-503390468</p>
-              <p class="quote-company-sub">Maracaibo, Zulia — Venezuela | RIF: J-503390468 | WhatsApp: 0414-6553430</p>
+              <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal</p>
+              <p class="quote-company-sub">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
               <p class="quote-company-sub">Instagram: @tiendas.yolo | Correo: tiendasyolo@gmail.com</p>
             </div>
           </div>
@@ -1038,16 +1032,16 @@
   </div>
 
   <!-- =================================================================== -->
-  <!-- MODAL: CLUB YOLO® (CLIENTE FRECUENTE & CUENTA)                      -->
+  <!-- MODAL: MI CUENTA (PERFIL DE CLIENTE & COMPRAS GUARDADAS)            -->
   <!-- =================================================================== -->
   <div class="modal-overlay" id="modal-client-account" style="display:none;">
     <div class="modal-window account-modal-window">
       <div class="modal-header">
         <div class="modal-title-wrap">
-          <span class="modal-icon">🌟</span>
+          <span class="modal-icon">👤</span>
           <div>
-            <h3 class="modal-title" id="account-modal-header-title">Club Yolo®</h3>
-            <span class="modal-subtitle">Tu cuenta de cliente frecuente y compras guardadas</span>
+            <h3 class="modal-title" id="account-modal-header-title">Mi Cuenta — Tiendas Yolo®</h3>
+            <span class="modal-subtitle">Tu cuenta de cliente y compras guardadas</span>
           </div>
         </div>
         <button class="close-modal-btn" data-close-modal="modal-client-account">✕</button>
@@ -1109,8 +1103,8 @@
           <!-- PANEL 2: CREAR CUENTA / EDITAR PERFIL -->
           <div id="account-panel-register" style="display:none;">
             <div class="club-intro-card" id="register-intro-card">
-              <h4>💎 ¡Crea tu cuenta y ahorra tiempo en cada pedido!</h4>
-              <p>Tus datos personales, dirección y ubicación GPS quedarán guardados de forma persistente en tu sesión y en la nube. Además acumularás pedidos para el Club VIP.</p>
+              <h4>✨ ¡Crea tu cuenta y ahorra tiempo en cada pedido!</h4>
+              <p>Tus datos personales, dirección y ubicación GPS quedarán guardados de forma persistente en tu sesión y en la nube para comprar en 1 toque y consultar tu historial de pedidos.</p>
             </div>
 
             <form id="form-account-profile">
@@ -1184,7 +1178,7 @@
             <div style="display:flex; align-items:center; gap:8px;">
               <span style="font-size:1.35rem;">🎓</span>
               <div>
-                <strong style="font-size:0.84rem; color:var(--ty-primary);">¿Cómo usar la App y el Club?</strong>
+                <strong style="font-size:0.84rem; color:var(--ty-primary);">¿Cómo usar la App y Mi Cuenta?</strong>
                 <p style="font-size:0.74rem; color:var(--text-secondary); margin:0;">Toca aquí para ver la guía interactiva paso a paso.</p>
               </div>
             </div>
@@ -1203,21 +1197,11 @@
             <div class="profile-avatar" id="prof-avatar-initials">✨</div>
             <div class="profile-info">
               <h4 id="prof-display-name">Andrea González</h4>
-              <span class="vip-badge" id="prof-display-level">🌟 Cliente VIP Yolo</span>
+              <span class="client-level-badge" id="prof-display-level">⭐ Cliente Yolo</span>
               <p id="prof-display-salon">Salón: Glow Nails Studio • @glownails</p>
               <p id="prof-display-phone">RIF: J-503390468 | WhatsApp: 0414-6553430</p>
               <p id="prof-display-address">Dirección: Maracaibo</p>
               <p id="prof-display-gps" style="font-size:0.76rem; color:var(--ty-primary); font-weight:700;">📍 GPS Guardado: Frecuente</p>
-            </div>
-          </div>
-
-          <div class="vip-progress-card" id="prof-vip-progress-box">
-            <div style="display:flex; justify-content:space-between; font-size:0.76rem; font-weight:700; color:var(--ty-primary-dark); margin-bottom:5px;">
-              <span id="prof-vip-progress-label">Progreso Club VIP (10% desc.)</span>
-              <span id="prof-vip-progress-count">0 / 5 pedidos</span>
-            </div>
-            <div class="vip-progress-track">
-              <div class="vip-progress-fill" id="prof-vip-progress-bar" style="width:0%;"></div>
             </div>
           </div>
 
@@ -1479,10 +1463,10 @@
 
           <div class="learning-step-card">
             <div class="learning-step-badge">Paso 5</div>
-            <div class="learning-step-icon">🌟</div>
-            <h4>Club de Clientes VIP</h4>
-            <p>Regístrate en <strong>"Mi Cuenta"</strong> una sola vez. Tus datos de entrega se guardarán
-              automáticamente para que no tengas que escribirlos de nuevo y acumularás tu historial de notas de entrega.
+            <div class="learning-step-icon">⚡</div>
+            <h4>Mi Cuenta Rápida</h4>
+            <p>Regístrate en <strong>"Mi Cuenta"</strong> una sola vez. Tus datos de entrega y ubicación GPS se guardarán
+              automáticamente para comprar en 1 toque sin volver a escribirlos y consultar tu historial de notas de entrega.
             </p>
           </div>
         </div>
@@ -1719,7 +1703,7 @@
   <!-- TOAST DE NOTIFICACIONES -->
   <div id="toast-notification-container" class="toast-container"></div>
 
-  <script src="app.js?v=20261226_v38_3"></script>
+  <script src="app.js?v=20261227_v38_5"></script>
 </body>
 
 </html>
