@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.3)
+ * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.5)
  * Insumos para uñas, belleza y cuidado personal | Maracaibo, Venezuela
  * Funcionalidades: PWA, Bottom Nav, Modo Editor en Vivo, Pagos Autenticados,
- * Comprobantes en la Nube, Notas de Entrega Digitales, Club Yolo® y Cotizaciones.
+ * Comprobantes en la Nube, Notas de Entrega Digitales, Mi Cuenta y Cotizaciones.
  * ============================================================================
  */
 
@@ -20,7 +20,7 @@
     'upload_photo', 'delete_photo', 'update_config', 'auth_verify', 'save_client'
   ]);
 
-  // SHA-256 ligero únicamente para retrocompatibilidad de cuentas de clientes (Club Yolo®)
+  // SHA-256 ligero únicamente para retrocompatibilidad de cuentas de clientes (Mi Cuenta)
   // Cero PINs administrativos ni validación de admin en el navegador (v38.0 Security Hardened)
   function sha256Hex(str) {
     const utf8 = unescape(encodeURIComponent(String(str)));
@@ -140,8 +140,11 @@
 
   function formatClientLevelLabel(raw) {
     const s = stripSheetApostrophe(raw);
-    if (!s) return '🌟 Cliente Yolo';
-    return s.replace(/\bmanicuristas?\b/gi, 'Cliente');
+    if (!s) return '⭐ Cliente Yolo';
+    if (/\b(vip|oro|plata|manicuristas?|mayorista|distribuidor|academia|pro|desc)\b|%/i.test(s)) {
+      return '⭐ Cliente Yolo';
+    }
+    return '⭐ Cliente Yolo';
   }
 
   function sanitizeClientProfileFields(profile) {
@@ -154,7 +157,7 @@
       instagram: stripSheetApostrophe(profile.instagram || ''),
       address: stripSheetApostrophe(profile.address || ''),
       gpsCoords: stripSheetApostrophe(profile.gpsCoords || ''),
-      level: formatClientLevelLabel(profile.level || '🌟 Cliente Yolo')
+      level: formatClientLevelLabel(profile.level || '⭐ Cliente Yolo')
     });
   }
 
@@ -301,7 +304,7 @@
         } catch (e) {}
         applyTopAnnouncementToDOM(cleanAnn);
       }
-      if (cc.PAYMENT_SETTINGS_JSON) {
+      if (cc.PAYMENT_SETTINGS_JSON !== undefined && cc.PAYMENT_SETTINGS_JSON !== null && String(cc.PAYMENT_SETTINGS_JSON).trim() !== '') {
         try {
           const parsedPm = typeof cc.PAYMENT_SETTINGS_JSON === 'object'
             ? cc.PAYMENT_SETTINGS_JSON
@@ -313,11 +316,9 @@
                 safePm[k] = sanitizeLandingPlainText(parsedPm[k]).slice(0, 120);
               }
             });
-            if (Object.keys(safePm).length > 0) {
-              state.config.paymentSettings = safePm;
-              localStorage.setItem('ty_payment_settings', JSON.stringify(safePm));
-              applyPaymentSettingsToDOM(safePm);
-            }
+            state.config.paymentSettings = safePm;
+            localStorage.setItem('ty_payment_settings', JSON.stringify(safePm));
+            applyPaymentSettingsToDOM(safePm);
           }
         } catch (e) {}
       }
@@ -739,10 +740,7 @@
     whatsappNumber: "584146553430",
     deliveryFreeMinUSD: null,
     deliveryFlatFeeUSD: 2.50,
-    paymentInfo: "Banesco (0134) | CI: V-28123456 | Telf: 0414-6553430\nBinance Pay ID: 829140291 (USDT)",
-    vipClubActive: true,
-    vipMinOrders: 5,
-    vipDiscountPercent: 10,
+    paymentInfo: "Banesco (0134) | Telf: 0414-6553430",
     cashDiscountPercent: 0,
     heroBgImage: "hero-banner-shelf.jpg",
     heroBgOpacity: 34
@@ -1537,7 +1535,7 @@
       } catch (e) {}
     }
 
-    // Sincronización silenciosa en la nube para mantener pedidos y nivel VIP al día
+    // Sincronización silenciosa en la nube para mantener perfil e historial de pedidos al día
     if (state.clientProfile && state.clientProfile.phone) {
       syncClientSessionFromCloudSilent();
     }
@@ -2537,19 +2535,7 @@
     const delTypeSelect = document.getElementById('cart-delivery-type');
     const delType = delTypeSelect ? delTypeSelect.value : 'delivery-maracaibo';
 
-    // Descuento automático Club de Clientes VIP
-    const vipActive = state.config.vipClubActive !== false;
-    const vipMinOrders = Number(state.config.vipMinOrders || 5);
-    const vipDiscountPct = Number(state.config.vipDiscountPercent || 10);
-    const clientOrders = (state.clientProfile && state.clientProfile.ordersCount) || 0;
-    const isVIP = vipActive && clientOrders >= vipMinOrders;
-
-    let vipDiscountUSD = 0;
-    if (isVIP && subtotalUSD > 0) {
-      vipDiscountUSD = Math.round(subtotalUSD * (vipDiscountPct / 100) * 100) / 100;
-    }
-
-    // Descuento por pago en divisas desactivado
+    // Descuentos automáticos desactivados (v38.5)
     const cashDiscountPct = 0;
     const isCashBenefit = false;
     const cashDiscountUSD = 0;
@@ -2563,9 +2549,8 @@
       }
     }
 
-    const totalUSD = Math.max(0, subtotalUSD - vipDiscountUSD - cashDiscountUSD) + deliveryUSD;
+    const totalUSD = Math.max(0, subtotalUSD - cashDiscountUSD) + deliveryUSD;
     const totalBs = calcPriceBs(totalUSD);
-    const vipDiscountBs = calcPriceBs(vipDiscountUSD);
     const deliveryBs = calcPriceBs(deliveryUSD);
 
     if (counter) counter.textContent = totalQty;
@@ -2574,9 +2559,6 @@
 
     // Actualizar totales en el drawer
     const sSub = document.getElementById('cart-summary-subtotal');
-    const sVipRow = document.getElementById('cart-vip-discount-row');
-    const sVipPct = document.getElementById('cart-vip-pct-label');
-    const sVipDisc = document.getElementById('cart-summary-vip-discount');
     const sCashRow = document.getElementById('cart-cash-discount-row');
     const sCashPct = document.getElementById('cart-cash-pct-label');
     const sCashDisc = document.getElementById('cart-summary-cash-discount');
@@ -2585,16 +2567,6 @@
     const sTotBs = document.getElementById('cart-summary-total-bs');
 
     if (sSub) sSub.textContent = `${formatBsVE(subtotalBs)} (${formatRefUsd(subtotalUSD)})`;
-
-    if (sVipRow && sVipDisc) {
-      if (isVIP && vipDiscountUSD > 0) {
-        sVipRow.style.display = 'flex';
-        if (sVipPct) sVipPct.textContent = `${vipDiscountPct}%`;
-        sVipDisc.textContent = `-${formatBsVE(vipDiscountBs)} (-$${vipDiscountUSD.toFixed(2)})`;
-      } else {
-        sVipRow.style.display = 'none';
-      }
-    }
 
     if (sCashRow && sCashDisc) {
       if (isCashBenefit && cashDiscountUSD > 0) {
@@ -2721,18 +2693,6 @@
 
     const subtotalUSD = state.cart.reduce((sum, item) => sum + (item.precioUSD * item.quantity), 0);
     const delType = document.getElementById('cart-delivery-type').value;
-    
-    // Descuento VIP si aplica
-    const vipActive = state.config.vipClubActive !== false;
-    const vipMinOrders = Number(state.config.vipMinOrders || 5);
-    const vipDiscountPct = Number(state.config.vipDiscountPercent || 10);
-    const clientOrders = (state.clientProfile && state.clientProfile.ordersCount) || 0;
-    const isVIP = vipActive && clientOrders >= vipMinOrders;
-
-    let vipDiscountUSD = 0;
-    if (isVIP && subtotalUSD > 0) {
-      vipDiscountUSD = Math.round(subtotalUSD * (vipDiscountPct / 100) * 100) / 100;
-    }
 
     let deliveryUSD = 0;
     if (subtotalUSD > 0) {
@@ -2743,16 +2703,12 @@
       }
     }
 
-    // Método de pago planeado y descuento por divisas
+    // Método de pago planeado (descuentos automáticos desactivados v38.5)
     const payMethodCart = document.getElementById('cart-payment-method') ? document.getElementById('cart-payment-method').value : 'Pago Móvil';
     const payInputMethod = document.getElementById('pay-input-method');
     if (payInputMethod) payInputMethod.value = payMethodCart;
 
-    const cashDiscountPct = 0;
-    const isCashBenefit = false;
-    const cashDiscountUSD = 0;
-
-    const totalUSD = Math.max(0, subtotalUSD - vipDiscountUSD - cashDiscountUSD) + deliveryUSD;
+    const totalUSD = Math.max(0, subtotalUSD) + deliveryUSD;
     const rate = getStoreRate();
     const totalBs = calcPriceBs(totalUSD);
     const coordsVal = document.getElementById('cart-delivery-coords') ? document.getElementById('cart-delivery-coords').value.trim() : '';
@@ -2768,11 +2724,9 @@
       notes: document.getElementById('cart-notes').value.trim(),
       items: JSON.parse(JSON.stringify(state.cart)),
       subtotalUSD: subtotalUSD,
-      isVIP: isVIP,
-      vipDiscountPercent: isVIP ? vipDiscountPct : 0,
-      vipDiscountUSD: vipDiscountUSD,
-      cashDiscountPercent: isCashBenefit ? cashDiscountPct : 0,
-      cashDiscountUSD: cashDiscountUSD,
+      descuentoUSD: 0,
+      cashDiscountPercent: 0,
+      cashDiscountUSD: 0,
       deliveryUSD: deliveryUSD,
       totalUSD: totalUSD,
       rateStore: rate,
@@ -2806,13 +2760,13 @@
     if (!state.currentPaymentOrder) return;
     const method = document.getElementById('pay-input-method') ? document.getElementById('pay-input-method').value : 'Pago Móvil';
     const subtotal = state.currentPaymentOrder.subtotalUSD || 0;
-    const vipDisc = state.currentPaymentOrder.vipDiscountUSD || 0;
     const del = state.currentPaymentOrder.deliveryUSD || 0;
-    const totalUSD = Math.max(0, subtotal - vipDisc) + del;
+    const totalUSD = Math.max(0, subtotal) + del;
     const totalBs = calcPriceBs(totalUSD);
 
     state.currentPaymentOrder.totalUSD = totalUSD;
     state.currentPaymentOrder.totalBs = totalBs;
+    state.currentPaymentOrder.descuentoUSD = 0;
     state.currentPaymentOrder.cashDiscountUSD = 0;
     state.currentPaymentOrder.cashDiscountPercent = 0;
     state.currentPaymentOrder.paymentMethod = method;
@@ -2977,7 +2931,7 @@
         salon: completedOrder.salon,
         address: completedOrder.direccion,
         instagram: (state.clientProfile && state.clientProfile.instagram) || '',
-        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '🌟 Cliente Yolo'),
+        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '⭐ Cliente Yolo'),
         ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 1,
         orderTotalUSD: Number(completedOrder.totalUSD || 0)
       }, true);
@@ -3030,6 +2984,15 @@
     setTxt('ticket-id', order.id || '#NE-2026-0001');
     setTxt('ticket-date', order.date || new Date().toLocaleString('es-VE'));
     setTxt('ticket-auth-code', order.authCode || 'AUTH-YOLO-000000');
+
+    const storeLocEl = document.getElementById('ticket-store-location');
+    if (storeLocEl) {
+      const rawWa = String((state.config && state.config.whatsappNumber) || '584146553430').replace(/\D/g, '');
+      const fmtPhone = (rawWa.length === 12 && rawWa.startsWith('58'))
+        ? `0${rawWa.slice(2, 5)}-${rawWa.slice(5)}`
+        : ((rawWa.length === 11 && rawWa.startsWith('0')) ? `${rawWa.slice(0, 4)}-${rawWa.slice(4)}` : '0414-6553430');
+      storeLocEl.textContent = `Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: ${fmtPhone}`;
+    }
     
     let delTypeDesc = order.deliveryType || 'Delivery Maracaibo';
     if (delTypeDesc === 'delivery-maracaibo' || delTypeDesc === 'Delivery en Vehículo') delTypeDesc = '🚗 Delivery en Vehículo Particular (Maracaibo)';
@@ -3072,19 +3035,10 @@
     const subtotalUsdVal = Number(order.subtotalUSD || 0);
     setTxt('ticket-subtotal-usd', `${formatBsVE(toOrderBs(subtotalUsdVal))} (${formatRefUsd(subtotalUsdVal)})`);
 
-    // Descuento VIP si aplica
+    // Fila de descuento oculta en tienda pública (descuentos automáticos desactivados v38.5)
     const discountRow = document.getElementById('ticket-discount-row');
-    const totalDiscountUSD = (Number(order.vipDiscountUSD) || 0) + (Number(order.cashDiscountUSD) || 0);
     if (discountRow) {
-      if (totalDiscountUSD > 0) {
-        discountRow.style.display = 'flex';
-        const lblEl = document.getElementById('ticket-discount-label');
-        if (lblEl) lblEl.textContent = 'Descuento Club VIP:';
-        const valEl = document.getElementById('ticket-discount-usd');
-        if (valEl) valEl.textContent = `-${formatBsVE(toOrderBs(totalDiscountUSD))} (-$${totalDiscountUSD.toFixed(2)})`;
-      } else {
-        discountRow.style.display = 'none';
-      }
+      discountRow.style.display = 'none';
     }
 
     const delEl = document.getElementById('ticket-delivery-usd');
@@ -3131,10 +3085,6 @@
             ? 'Envío Nacional (Cobro a Destino)' 
             : `${formatBsVE(toOrderBs(delUsdVal))} (${formatRefUsd(delUsdVal)})${order.deliveryKm ? ` · ${order.deliveryKm} km` : ''}`);
 
-        const discountLine = (order.vipDiscountUSD > 0)
-          ? `🌟 *Ahorro VIP:* -${formatBsVE(toOrderBs(order.vipDiscountUSD))} (-$${Number(order.vipDiscountUSD).toFixed(2)})\n`
-          : '';
-
         const text =
           `🧾 *TIENDAS YOLO® — NOTA DE ENTREGA REGISTRADA*\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3152,7 +3102,6 @@
             return `• ${i.quantity}x ${i.nombre} (${formatBsVE(toOrderBs(totUsd))} · ${formatRefUsd(totUsd)})`;
           }).join('\n')}\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
-          `${discountLine}` +
           `🚚 *Delivery:* ${delText}\n` +
           `💎 *TOTAL PAGADO:* ${formatBsVE(totalBs)} (${formatRefUsd(order.totalUSD)})\n` +
           `━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3342,7 +3291,7 @@
   }
 
   // ============================================================================
-  // CLUB YOLO® (CLIENTE FRECUENTE & CUENTA)
+  // MI CUENTA (PERFIL DE CLIENTE & HISTORIAL DE COMPRAS)
   // ============================================================================
   // Formateadores automáticos para Cédula y Usuario de Instagram (Observación de Clienta Yolo)
   function formatCedulaValue(val) {
@@ -3524,7 +3473,7 @@
 
       document.getElementById('prof-display-name').textContent = stripSheetApostrophe(state.clientProfile.name);
       const lvlEl = document.getElementById('prof-display-level');
-      if (lvlEl) lvlEl.textContent = formatClientLevelLabel(state.clientProfile.level || '🌟 Cliente Yolo');
+      if (lvlEl) lvlEl.textContent = formatClientLevelLabel(state.clientProfile.level || '⭐ Cliente Yolo');
       const salonClean = stripSheetApostrophe(state.clientProfile.salon);
       const salonText = salonClean ? `Estudio / Empresa: ${salonClean}` : 'Particular';
       const igText = state.clientProfile.instagram ? ` • ${formatInstagramValue(stripSheetApostrophe(state.clientProfile.instagram))}` : '';
@@ -3542,22 +3491,6 @@
           profGps.textContent = '📍 GPS Guardado: Sin fijar (edita tu perfil para guardarlo)';
         }
       }
-
-      // Barra de progreso Club VIP
-      const vipMin = Number((state.config && state.config.vipMinOrders) || 5);
-      const vipPctDisc = Number((state.config && state.config.vipDiscountPercent) || 10);
-      const myCount = Number(state.clientProfile.ordersCount || 0);
-      const pct = Math.min(100, Math.round((myCount / Math.max(1, vipMin)) * 100));
-      const vipLbl = document.getElementById('prof-vip-progress-label');
-      const vipCnt = document.getElementById('prof-vip-progress-count');
-      const vipBar = document.getElementById('prof-vip-progress-bar');
-      if (vipLbl) {
-        vipLbl.textContent = myCount >= vipMin
-          ? `🎉 ¡Nivel VIP Desbloqueado! (${vipPctDisc}% desc. automático)`
-          : `Progreso Club VIP (${vipPctDisc}% desc. al llegar a ${vipMin} pedidos)`;
-      }
-      if (vipCnt) vipCnt.textContent = `${myCount} / ${vipMin} pedidos`;
-      if (vipBar) vipBar.style.width = `${pct}%`;
 
       // Historial combinado (local + sincronizado de la nube)
       const historyList = document.getElementById('account-orders-history-list');
@@ -3690,7 +3623,7 @@
           instagram: formatInstagramValue(stripSheetApostrophe(localFound.instagram || '')),
           address: stripSheetApostrophe(localFound.zonaMaracaibo || 'Maracaibo'),
           gpsCoords: stripSheetApostrophe(localFound.gpsCoords || ''),
-          level: formatClientLevelLabel(localFound.nivelFidelidad || '🌟 Cliente Yolo'),
+          level: formatClientLevelLabel(localFound.nivelFidelidad || '⭐ Cliente Yolo'),
           ordersCount: Number(localFound.totalPedidos || 0),
           totalCompradoUSD: Number(localFound.totalCompradoUSD || 0),
           pinHash
@@ -3755,7 +3688,7 @@
       const profile = {
         id: (state.clientProfile && state.clientProfile.id) || '',
         name, phone, doc, salon, instagram, address, gpsCoords,
-        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '🌟 Cliente Yolo'),
+        level: formatClientLevelLabel((state.clientProfile && state.clientProfile.level) || '⭐ Cliente Yolo'),
         ordersCount: (state.clientProfile && state.clientProfile.ordersCount) || 0,
         totalCompradoUSD: (state.clientProfile && state.clientProfile.totalCompradoUSD) || 0,
         pinHash: nextPinHash
@@ -3838,7 +3771,7 @@
         salonNegocio: stripSheetApostrophe(profile.salon || (idx >= 0 ? clients[idx].salonNegocio : 'Particular')),
         zonaMaracaibo: stripSheetApostrophe(profile.address || (idx >= 0 ? clients[idx].zonaMaracaibo : 'Maracaibo')),
         gpsCoords: stripSheetApostrophe(profile.gpsCoords || (idx >= 0 ? clients[idx].gpsCoords : '')),
-        nivelFidelidad: formatClientLevelLabel(profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '🌟 Cliente Yolo')),
+        nivelFidelidad: formatClientLevelLabel(profile.level || (idx >= 0 ? clients[idx].nivelFidelidad : '⭐ Cliente Yolo')),
         totalPedidos: ordersCount,
         totalCompradoUSD: prevSpent + addSpent,
         instagram: stripSheetApostrophe(profile.instagram || (idx >= 0 ? clients[idx].instagram : '')),
@@ -5449,15 +5382,20 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
       });
     }
 
-    // Copiar datos de pago con un clic (lee valores sincronizados en la nube v38.3)
+    // Copiar datos de pago con un clic (lee valores sincronizados en la nube v38.4)
     const btnCopyPm = document.getElementById('btn-copy-pm');
     if (btnCopyPm) {
       btnCopyPm.addEventListener('click', () => {
-        const bank = document.getElementById('copy-pm-bank-name') ? document.getElementById('copy-pm-bank-name').textContent.trim() : 'Banesco (0134)';
-        const phone = document.getElementById('copy-pm-phone') ? document.getElementById('copy-pm-phone').textContent.trim() : '04146553430';
-        const id = document.getElementById('copy-pm-id') ? document.getElementById('copy-pm-id').textContent.trim() : 'V-28123456';
+        const bank = document.getElementById('copy-pm-bank-name') ? document.getElementById('copy-pm-bank-name').textContent.trim() : '';
+        const phone = document.getElementById('copy-pm-phone') ? document.getElementById('copy-pm-phone').textContent.trim() : '';
+        const id = document.getElementById('copy-pm-id') ? document.getElementById('copy-pm-id').textContent.trim() : '';
         const bs = document.getElementById('copy-pm-bs') ? document.getElementById('copy-pm-bs').textContent.trim() : '';
-        const copyText = `Pago Móvil Tiendas Yolo:\nBanco: ${bank}\nTeléfono: ${phone}\nCédula / RIF: ${id}\nMonto: ${bs}`;
+        const lines = ['Pago Móvil Tiendas Yolo:'];
+        if (bank) lines.push(`Banco: ${bank}`);
+        if (phone) lines.push(`Teléfono: ${phone}`);
+        if (id) lines.push(`Cédula / RIF: ${id}`);
+        if (bs) lines.push(`Monto: ${bs}`);
+        const copyText = lines.join('\n');
         if (navigator.clipboard) {
           navigator.clipboard.writeText(copyText).then(() => {
             showToast("📋 ¡Datos de Pago Móvil copiados!", "success");
@@ -5469,8 +5407,8 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
     const btnCopyBinance = document.getElementById('btn-copy-binance');
     if (btnCopyBinance) {
       btnCopyBinance.addEventListener('click', () => {
-        const binanceId = document.getElementById('copy-binance-id') ? document.getElementById('copy-binance-id').textContent.trim() : '829140291';
-        if (navigator.clipboard) {
+        const binanceId = document.getElementById('copy-binance-id') ? document.getElementById('copy-binance-id').textContent.trim() : '';
+        if (binanceId && navigator.clipboard) {
           navigator.clipboard.writeText(binanceId).then(() => {
             showToast(`🟡 Pay ID de Binance copiado: ${binanceId}`, "success");
           });
@@ -5672,34 +5610,73 @@ ${notes ? `📝 *Detalles:* ${notes}\n` : ''}━━━━━━━━━━━�
   function applyPaymentSettingsToDOM(overridePm = null) {
     try {
       const stored = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
-      const pmSettings = overridePm || (state.config && state.config.paymentSettings) || stored || {};
+      const pmSettings = overridePm ||
+        ((state.config && state.config.paymentSettings && Object.keys(state.config.paymentSettings).length > 0) ? state.config.paymentSettings : stored) ||
+        {};
+      const hasConfiguredPm = pmSettings && typeof pmSettings === 'object' && Object.keys(pmSettings).length > 0;
+
       const bankTitleEl = document.getElementById('copy-pm-bank-title');
       const bankNameEl = document.getElementById('copy-pm-bank-name');
+      const rowPmBank = document.getElementById('row-pm-bank');
       const pmPhoneEl = document.getElementById('copy-pm-phone');
+      const rowPmPhone = document.getElementById('row-pm-phone');
       const pmIdEl = document.getElementById('copy-pm-id');
+      const rowPmId = document.getElementById('row-pm-id');
+
+      const binanceCardEl = document.getElementById('bank-card-binance');
+      const btnCopyBinance = document.getElementById('btn-copy-binance');
       const binanceIdEl = document.getElementById('copy-binance-id');
+      const rowBinanceId = document.getElementById('row-binance-id');
       const binanceEmailEl = document.getElementById('copy-binance-email');
+      const rowBinanceEmail = document.getElementById('row-binance-email');
+
       const zelleCardEl = document.getElementById('bank-card-zelle');
       const zelleEmailEl = document.getElementById('copy-zelle-email');
       const cashNotesEl = document.getElementById('copy-cash-notes');
+      const rowCashNotes = document.getElementById('row-cash-notes');
 
-      if (pmSettings.pmBank) {
-        if (bankNameEl) bankNameEl.textContent = pmSettings.pmBank;
-        if (bankTitleEl) bankTitleEl.textContent = `📲 PAGO MÓVIL ${String(pmSettings.pmBank).toUpperCase()}`;
+      // Pago Móvil
+      if (hasConfiguredPm && pmSettings.pmBank !== undefined) {
+        const val = String(pmSettings.pmBank || '').trim();
+        if (bankNameEl) bankNameEl.textContent = val;
+        if (rowPmBank) rowPmBank.style.display = val ? '' : 'none';
+        if (bankTitleEl) bankTitleEl.textContent = val ? `📲 PAGO MÓVIL ${val.toUpperCase()}` : '📲 PAGO MÓVIL (BOLÍVARES)';
       }
-      if (pmPhoneEl && pmSettings.pmPhone) pmPhoneEl.textContent = pmSettings.pmPhone;
-      if (pmIdEl && pmSettings.pmId) pmIdEl.textContent = pmSettings.pmId;
-      if (binanceIdEl && pmSettings.binanceId) binanceIdEl.textContent = pmSettings.binanceId;
-      if (binanceEmailEl && pmSettings.binanceEmail) binanceEmailEl.textContent = pmSettings.binanceEmail;
-      if (cashNotesEl && pmSettings.cashNotes) cashNotesEl.textContent = pmSettings.cashNotes;
+      if (hasConfiguredPm && pmSettings.pmPhone !== undefined) {
+        const val = String(pmSettings.pmPhone || '').trim();
+        if (pmPhoneEl) pmPhoneEl.textContent = val;
+        if (rowPmPhone) rowPmPhone.style.display = val ? '' : 'none';
+      }
+      if (pmIdEl && rowPmId) {
+        const val = (hasConfiguredPm && pmSettings.pmId !== undefined) ? String(pmSettings.pmId || '').trim() : '';
+        pmIdEl.textContent = val;
+        rowPmId.style.display = val ? '' : 'none';
+      }
+
+      // Efectivo
+      if (hasConfiguredPm && pmSettings.cashNotes !== undefined) {
+        const val = String(pmSettings.cashNotes || '').trim();
+        if (cashNotesEl) cashNotesEl.textContent = val;
+        if (rowCashNotes) rowCashNotes.style.display = val ? '' : 'none';
+      }
+
+      // Binance Pay (jamás mostrar IDs falsos hardcoded como '829140291'; ocultar fila/botón si está vacío)
+      const binanceIdVal = (hasConfiguredPm && pmSettings.binanceId !== undefined) ? String(pmSettings.binanceId || '').trim() : '';
+      const binanceEmailVal = (hasConfiguredPm && pmSettings.binanceEmail !== undefined) ? String(pmSettings.binanceEmail || '').trim() : '';
+      if (binanceIdEl) binanceIdEl.textContent = binanceIdVal;
+      if (rowBinanceId) rowBinanceId.style.display = binanceIdVal ? '' : 'none';
+      if (btnCopyBinance) btnCopyBinance.style.display = binanceIdVal ? '' : 'none';
+      if (binanceEmailEl) binanceEmailEl.textContent = binanceEmailVal;
+      if (rowBinanceEmail) rowBinanceEmail.style.display = binanceEmailVal ? '' : 'none';
+      if (binanceCardEl) {
+        binanceCardEl.style.display = (binanceIdVal || binanceEmailVal) ? 'block' : 'none';
+      }
+
+      // Zelle
       if (zelleCardEl && zelleEmailEl) {
-        const zVal = String(pmSettings.zelleEmail || '').trim();
-        if (zVal) {
-          zelleEmailEl.textContent = zVal;
-          zelleCardEl.style.display = 'block';
-        } else {
-          zelleCardEl.style.display = 'none';
-        }
+        const zVal = (hasConfiguredPm && pmSettings.zelleEmail !== undefined) ? String(pmSettings.zelleEmail || '').trim() : '';
+        zelleEmailEl.textContent = zVal;
+        zelleCardEl.style.display = zVal ? 'block' : 'none';
       }
     } catch (e) {}
   }
