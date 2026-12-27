@@ -1,38 +1,30 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — SERVICE WORKER RESILIENTE (PWA & OFFLINE-READY)
+ * TIENDAS YOLO® ADMINISTRADOR — SERVICE WORKER INDEPENDIENTE (PWA v38.3)
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-cache-v38.2';
+const CACHE_NAME = 'tiendas-yolo-admin-cache-v38.3';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './app.js',
-  './manifest.webmanifest',
-  './manifest.json',
+  './admin.js',
+  './manifest-admin.webmanifest',
   './logo-yolo.png',
   './favicon.png',
   './icon-192.png',
   './icon-192-maskable.png',
   './icon-512.png',
-  './icon-512-maskable.png',
-  './screenshot-desktop.png',
-  './screenshot-mobile.png',
-  './spider-gel-negro.jpg',
-  './spider-gel-blanco.jpg',
-  './spider-gel-oro.jpg',
-  './spider-gel-plata.jpg'
+  './icon-512-maskable.png'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async cache => {
-      // Usar Promise.allSettled para que si algún recurso no existe, NO aborte la instalación de la PWA
-      const cachePromises = STATIC_ASSETS.map(url => 
+      const cachePromises = STATIC_ASSETS.map(url =>
         cache.add(url).catch(err => {
-          console.warn(`[SW] Opcional no precacheado: ${url}`, err);
+          console.warn(`[SW Admin] Opcional no precacheado: ${url}`, err);
         })
       );
       await Promise.allSettled(cachePromises);
@@ -44,14 +36,13 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => {
       return Promise.all(
-        keys.filter(k => k.startsWith('tiendas-yolo-cache-') && k !== CACHE_NAME).map(k => caches.delete(k))
+        keys.filter(k => k.startsWith('tiendas-yolo-admin-cache-') && k !== CACHE_NAME).map(k => caches.delete(k))
       );
     }).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', event => {
-  // Ignorar métodos no GET y llamadas a APIs externas (Google Sheets, WhatsApp, etc.)
   if (event.request.method !== 'GET' || !event.request.url.startsWith(self.location.origin)) {
     return;
   }
@@ -65,7 +56,6 @@ self.addEventListener('fetch', event => {
     reqPath.endsWith('.webmanifest') ||
     reqPath.endsWith('manifest.json');
 
-  // Network-First para HTML/JS/CSS: garantiza ver cada actualización al instante en la primera recarga
   if (isCodeOrHtml) {
     event.respondWith(
       fetch(event.request).then(networkResponse => {
@@ -96,14 +86,33 @@ self.addEventListener('fetch', event => {
           return networkResponse;
         }
         const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then(cache => {
-          cache.put(event.request, responseToCache);
-        });
+        caches.open(CACHE_NAME).then(cache => cache.put(event.request, responseToCache));
         return networkResponse;
       });
     }).catch(() => {
       if (event.request.mode === 'navigate') {
         return caches.match('./index.html');
+      }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const data = (event.notification && event.notification.data) || {};
+  const targetUrl = data.url || './index.html';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          try {
+            client.postMessage({ type: 'OPEN_PENDING_ORDERS', orderId: data.orderId || '' });
+          } catch (e) {}
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
       }
     })
   );
