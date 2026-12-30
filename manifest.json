@@ -65,9 +65,9 @@
   ],
   "shortcuts": [
     {
-      "name": "Catálogo de Uñas",
+      "name": "Catálogo Oficial",
       "short_name": "Catálogo",
-      "description": "Explora acrílicos, geles y lámparas",
+      "description": "Explora insumos para uñas, belleza y cuidado personal",
       "url": "./index.html#catalogo",
       "icons": [
         {
