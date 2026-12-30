@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.5)
+ * TIENDAS YOLO® — CATÁLOGO PÚBLICO & TIENDA ONLINE (app.js v38.6)
  * Insumos para uñas, belleza y cuidado personal | Maracaibo, Venezuela
  * Funcionalidades: PWA, Bottom Nav, Modo Editor en Vivo, Pagos Autenticados,
  * Comprobantes en la Nube, Notas de Entrega Digitales, Mi Cuenta y Cotizaciones.
@@ -3179,7 +3179,7 @@
   }
 
   // ============================================================================
-  // GENERADOR DE COTIZACIÓN FORMAL (PRESUPUESTO PARA SALONES/ACADEMIAS)
+  // GENERADOR DE COTIZACIÓN FORMAL (PRESUPUESTO)
   // ============================================================================
   function generateFormalQuote() {
     // Cerrar el drawer del carrito si estuviera abierto
